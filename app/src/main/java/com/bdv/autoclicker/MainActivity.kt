@@ -148,7 +148,7 @@ class MainActivity : Activity() {
             val configuredUsd = parseAmount(amount.text.toString())
             if (configuredUsd != null && configuredUsd > 0) {
                 getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
-                    .putString("target_usd", configuredUsd.toString())
+                    .putString("target_usd", amount.text.toString().trim())
                     .apply()
             }
             if (!rateVerifiedToday) {
