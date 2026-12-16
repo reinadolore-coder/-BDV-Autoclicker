@@ -219,8 +219,8 @@ class MainActivity : Activity() {
             return
         }
         val effective = detectedLimitUsd?.let { minOf(requested, it) } ?: requested
-        val note = if (detectedLimitUsd == null) "\\nAviso: límite BDV no detectado; cálculo basado solo en tu objetivo." else "\\nMonto aplicado: ${fmt.format(effective)} USD (menor entre objetivo y límite BDV)."
-        result.text = "Total estimado: Bs. ${fmt.format(effective * rate * 1.005)}\\nIncluye 0,5 % adicional.$note\\nVerifica saldo, tasa y datos en BDV antes de confirmar."
+        val note = if (detectedLimitUsd == null) "\nAviso: límite BDV no detectado; cálculo basado solo en tu objetivo." else "\nMonto aplicado: ${fmt.format(effective)} USD (menor entre objetivo y límite BDV)."
+        result.text = "Total estimado: Bs. ${fmt.format(effective * rate * 1.005)}\nIncluye 0,5 % adicional.$note\nVerifica saldo, tasa y datos en BDV antes de confirmar."
     }
 
     private fun match() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
