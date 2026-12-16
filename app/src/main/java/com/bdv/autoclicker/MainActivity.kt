@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
+import android.content.ComponentName
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
@@ -54,20 +55,36 @@ class MainActivity : Activity() {
         }
         root.addView(calculate, match())
         val start = Button(this).apply {
-            text = "START — ABRIR BDV"
+            text = "START — ACTIVAR / ABRIR BDV"
             setOnClickListener {
                 val rate = bcvRate.text.toString().trim().replace(',', '.').toDoubleOrNull()
                 if (rate == null || rate <= 0) {
                     result.text = "Introduce una tasa BCV vigente antes de iniciar."
                 } else {
                     calculateTotal()
-                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    if (isObserverEnabled()) {
+                        val bdvIntent = packageManager.getInstalledApplications(0)
+                            .asSequence()
+                            .filter { it.packageName != packageName && it.packageName.contains("bdv", ignoreCase = true) }
+                            .mapNotNull { packageManager.getLaunchIntentForPackage(it.packageName) }
+                            .firstOrNull()
+                        if (bdvIntent != null) startActivity(bdvIntent)
+                        else result.text = "No encuentro BDVApp instalada. Ábrela manualmente; el observador seguirá activo."
+                    } else {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    }
                 }
             }
         }
         root.addView(start, match())
         root.addView(label("Activa «BDV Autoclicker» en Accesibilidad. Android exige que lo habilites manualmente. La huella la valida Android contigo. La app no captura claves, PIN ni códigos, y se detiene antes de confirmar la compra.", 13f), match())
         setContentView(root)
+    }
+
+    private fun isObserverEnabled(): Boolean {
+        val expected = ComponentName(this, BdvAccessibilityService::class.java).flattenToString()
+        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
     }
 
     private fun calculateTotal() {
