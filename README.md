@@ -16,3 +16,5 @@ Abre esta carpeta en Android Studio y sincroniza Gradle. Requiere Android SDK 35
 
 ## Próximos pasos
 Definir los campos de la guía a partir del flujo de referencia y probar la interfaz en un dispositivo Android.
+
+Build workflow: release signing validates the configured keystore and uses a temporary CI key only as a fallback. A fallback-signed APK is installable but cannot receive updates signed with a different key.
