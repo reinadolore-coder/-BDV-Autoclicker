@@ -6,6 +6,7 @@ import android.text.InputType
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
+import java.math.BigDecimal
 
 /**
  * Observes visible BDV labels and reports the limit actually displayed.
@@ -65,21 +66,29 @@ class BdvAccessibilityService : AccessibilityService() {
 
         val target = getSharedPreferences("bdv_state", MODE_PRIVATE)
             .getString("target_usd", null)?.trim()
+        val visibleLimit = if (limitMatch != null) {
+            getSharedPreferences("bdv_state", MODE_PRIVATE).getString("limit_usd", null)?.toDoubleOrNull()
+        } else null
+        val effectiveTarget = target?.toDoubleOrNull()?.let { requested ->
+            if (visibleLimit != null && visibleLimit > 0) minOf(requested, visibleLimit) else requested
+        }?.takeIf { it > 0 && it.isFinite() }?.let {
+            BigDecimal.valueOf(it).stripTrailingZeros().toPlainString()
+        }
         val amountLabelVisible = labels.any { it.trim().startsWith("monto", ignoreCase = true) }
         if (!amountLabelVisible) lastFilledFieldKey = ""
 
-        if (!target.isNullOrBlank() && target.toDoubleOrNull()?.let { it > 0 && it.isFinite() } == true) {
+        if (!effectiveTarget.isNullOrBlank()) {
             val amountField = findUniquelyLabelledAmountField(root)
             if (amountField != null) {
                 val inputClass = amountField.inputType and InputType.TYPE_MASK_CLASS
                 val numericField = inputClass == InputType.TYPE_CLASS_NUMBER ||
                     inputClass == InputType.TYPE_CLASS_PHONE
-                val fieldKey = "${packageName}:${amountField.windowId}:${amountField.viewIdResourceName ?: "monto"}:${target}"
+                val fieldKey = "${packageName}:${amountField.windowId}:${amountField.viewIdResourceName ?: "monto"}:${effectiveTarget}"
                 if (numericField && !amountField.isPassword && fieldKey != lastFilledFieldKey) {
                     val args = Bundle().apply {
                         putCharSequence(
                             AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                            target
+                            effectiveTarget
                         )
                     }
                     if (amountField.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
