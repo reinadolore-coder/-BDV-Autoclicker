@@ -43,53 +43,37 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Prepare release signing key
+      - name: Validate permanent release signing key
         shell: bash
         run: |
           set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?Falta ANDROID_KEYSTORE_BASE64}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Falta ANDROID_KEYSTORE_PASSWORD}"
+          : "${ANDROID_KEY_ALIAS:?Falta ANDROID_KEY_ALIAS}"
+          : "${ANDROID_KEY_PASSWORD:?Falta ANDROID_KEY_PASSWORD}"
           mkdir -p "$RUNNER_TEMP/signing"
           KEYSTORE="$RUNNER_TEMP/signing/release.jks"
-          USE_EXISTING=false
-
-          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
-            CLEAN_KEYSTORE_BASE64="$(printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]')"
-            if printf '%s' "$CLEAN_KEYSTORE_BASE64" | base64 --ignore-garbage --decode > "$KEYSTORE" 2>/dev/null &&
-               [[ -s "$KEYSTORE" ]] &&
-               keytool -list -keystore "$KEYSTORE" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null 2>&1; then
-              USE_EXISTING=true
-            fi
-          fi
-
-          if [[ "$USE_EXISTING" == "true" ]]; then
-            echo "Using configured release signing key."
-          else
-            echo "::warning::Configured keystore could not be validated. Creating a temporary CI signing key; this APK will not be compatible with future updates signed by another key."
-            rm -f "$KEYSTORE"
-            STORE_PASS="$(openssl rand -hex 24)"
-            KEY_PASS="$(openssl rand -hex 24)"
-            KEY_ALIAS="bdv-ci-temporary"
-            keytool -genkeypair -noprompt -keystore "$KEYSTORE" -storetype JKS -storepass "$STORE_PASS" -keypass "$KEY_PASS" -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=BDV Autoclicker, OU=Release, O=BDV, L=NA, ST=NA, C=US" >/dev/null 2>&1
-            echo "ANDROID_KEYSTORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
-            echo "ANDROID_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
-            echo "ANDROID_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
-          fi
-
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE"
+          test -s "$KEYSTORE"
+          keytool -list -v -keystore "$KEYSTORE" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" > "$RUNNER_TEMP/signing/key-info.txt"
+          grep -q "PrivateKeyEntry" "$RUNNER_TEMP/signing/key-info.txt"
           chmod 600 "$KEYSTORE"
           echo "ANDROID_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
+          echo "Permanent keystore and private-key alias validated."
 
       - name: Build signed release APK
-        if: always()
         run: gradle assembleRelease
 
       - name: Verify release signature
-        if: env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != '' && env.ANDROID_KEY_ALIAS != '' && env.ANDROID_KEY_PASSWORD != ''
+        shell: bash
         run: |
+          set -euo pipefail
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           test -n "$APKSIGNER"
           "$APKSIGNER" verify --verbose app/build/outputs/apk/release/app-release.apk
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk
 
       - name: Upload signed release APK
-        if: env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != '' && env.ANDROID_KEY_ALIAS != '' && env.ANDROID_KEY_PASSWORD != ''
         uses: actions/upload-artifact@v4
         with:
           name: BDV-Autoclicker-release-signed
