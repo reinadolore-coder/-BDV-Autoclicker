@@ -145,6 +145,12 @@ class MainActivity : Activity() {
         content.addView(calculateButton, fullWidth())
         content.addView(space(10))
         content.addView(actionButton("START  ·  ABRIR BANCO DE VENEZUELA", blue) {
+            val configuredUsd = parseAmount(amount.text.toString())
+            if (configuredUsd != null && configuredUsd > 0) {
+                getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                    .putString("target_usd", configuredUsd.toString())
+                    .apply()
+            }
             if (!rateVerifiedToday) {
                 result.text = "Primero actualiza y verifica la tasa correspondiente a hoy."
             } else if (!isObserverEnabled()) {
