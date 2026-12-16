@@ -3,19 +3,27 @@ package com.bdv.autoclicker
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 class MainActivity : Activity() {
@@ -24,95 +32,204 @@ class MainActivity : Activity() {
     private lateinit var result: TextView
     private lateinit var rateStatus: TextView
     private lateinit var limitStatus: TextView
+    private lateinit var calculateButton: Button
     private var detectedLimitUsd: Double? = null
+    private var rateVerifiedToday = false
     private val fmt = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
     private val rateEndpoint = "https://bcv.today/api/v1/rate.json"
 
+    private val navy = Color.rgb(12, 27, 53)
+    private val blue = Color.rgb(25, 91, 190)
+    private val cyan = Color.rgb(39, 190, 202)
+    private val ink = Color.rgb(27, 42, 65)
+    private val muted = Color.rgb(105, 120, 143)
+    private val pale = Color.rgb(244, 247, 252)
+    private val green = Color.rgb(20, 145, 108)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = LinearLayout(this).apply {
+        window.statusBarColor = navy
+        window.navigationBarColor = navy
+        window.decorView.systemUiVisibility = 0
+
+        val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(28, 32, 28, 24)
-            setBackgroundColor(0xFFF4F6F8.toInt())
+            setBackgroundColor(pale)
         }
-        fun label(value: String, size: Float = 16f) = TextView(this).apply {
-            text = value
-            textSize = size
-            setTextColor(0xFF243447.toInt())
-            setPadding(0, 12, 0, 6)
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setPadding(dp(18), dp(18), dp(18), dp(26))
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
         }
 
-        root.addView(label("BDV AUTOCLICKER", 24f))
-        root.addView(label("Preparación asistida de compra de divisas"))
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(24), dp(22), dp(24))
+            background = rounded(intArrayOf(navy, blue), 24)
+        }
+        hero.addView(text("BDV  •  ASISTENTE", 13f, Color.rgb(177, 216, 255), true))
+        hero.addView(text("Compra de divisas", 27f, Color.WHITE, true).apply {
+            setPadding(0, dp(7), 0, dp(5))
+        })
+        hero.addView(text("Prepara tu cálculo con la tasa BCV del día y el límite que indique el banco.", 14f, Color.rgb(224, 235, 250), false))
+        content.addView(hero, fullWidth())
+
+        content.addView(space(16))
+        val rateCard = card()
+        rateCard.addView(sectionTitle("TASA BCV DEL DÍA", "Actualización diaria"))
+        bcvRate = EditText(this).apply {
+            hint = "Esperando tasa de hoy…"
+            inputType = 8194
+            textSize = 23f
+            setTextColor(ink)
+            setHintTextColor(Color.LTGRAY)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setSingleLine(true)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(intArrayOf(Color.rgb(246, 249, 253), Color.rgb(246, 249, 253)), 14, Color.rgb(225, 232, 242))
+        }
+        rateCard.addView(bcvRate, fullWidth())
+        rateStatus = text("Consultando la tasa vigente…", 12f, muted, false).apply {
+            setPadding(0, dp(9), 0, dp(4))
+        }
+        rateCard.addView(rateStatus)
+        rateCard.addView(actionButton("ACTUALIZAR TASA", blue) { fetchBcvRate() }, fullWidth())
+        content.addView(rateCard, fullWidth())
+
+        content.addView(space(14))
+        val amountCard = card()
+        amountCard.addView(sectionTitle("TU MONTO OBJETIVO", "Sin límite fijo en la app"))
         amount = EditText(this).apply {
-            hint = "Monto objetivo en USD (ej. 500)"
+            hint = "Ejemplo: 500"
             inputType = 8194
             setText("500")
+            textSize = 22f
+            setTextColor(ink)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setSingleLine(true)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(intArrayOf(Color.rgb(246, 249, 253), Color.rgb(246, 249, 253)), 14, Color.rgb(225, 232, 242))
         }
-        bcvRate = EditText(this).apply {
-            hint = "Tasa BCV (Bs por USD)"
-            inputType = 8194
+        amountCard.addView(amount, fullWidth())
+        limitStatus = text("Límite BDV pendiente: abre la pantalla de compra para detectar el monto máximo visible.", 13f, muted, false).apply {
+            setPadding(0, dp(12), 0, dp(8))
         }
-        root.addView(label("Tu objetivo (USD)"))
-        root.addView(amount, match())
-        root.addView(label("Tasa BCV vigente (Bs/USD)"))
-        root.addView(bcvRate, match())
+        amountCard.addView(limitStatus)
+        amountCard.addView(actionButton("ACTUALIZAR LÍMITE BDV", navy) {
+            readDetectedLimit()
+            calculateTotal()
+        }, fullWidth())
+        content.addView(amountCard, fullWidth())
 
-        rateStatus = label("Consultando tasa BCV…", 13f)
-        root.addView(rateStatus, match())
-        root.addView(Button(this).apply {
-            text = "ACTUALIZAR TASA BCV"
-            setOnClickListener { fetchBcvRate() }
-        }, match())
-
-        limitStatus = label("Límite BDV: aún no detectado. Abre la pantalla de compra en BDV.", 14f)
-        root.addView(limitStatus, match())
-        root.addView(Button(this).apply {
-            text = "ACTUALIZAR LÍMITE DETECTADO"
-            setOnClickListener { readDetectedLimit(); calculateTotal() }
-        }, match())
-
-        root.addView(label("Recargo configurado: 0,5 %"))
-        result = label("Introduce el monto y verifica la tasa.")
-        root.addView(result, match())
-        root.addView(Button(this).apply {
-            text = "CALCULAR TOTAL"
-            setOnClickListener { readDetectedLimit(); calculateTotal() }
-        }, match())
-
-        root.addView(Button(this).apply {
-            text = "START — ABRIR BDV"
-            setOnClickListener {
-                val rate = parseAmount(bcvRate.text.toString())
-                if (rate == null || rate <= 0) {
-                    result.text = "No hay una tasa válida. Actualiza la tasa BCV antes de iniciar."
-                } else if (!isObserverEnabled()) {
-                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                } else {
-                    readDetectedLimit()
-                    calculateTotal()
-                    val launchIntent = packageManager.getInstalledApplications(0)
-                        .asSequence()
-                        .filter { it.packageName != packageName &&
-                            (it.packageName.contains("bdv", true) || it.packageName.contains("venezuela", true)) }
-                        .mapNotNull { packageManager.getLaunchIntentForPackage(it.packageName) }
-                        .firstOrNull()
-                    if (launchIntent != null) startActivity(launchIntent)
-                    else result.text = "No encuentro la app BDV instalada. Ábrela manualmente."
-                }
+        content.addView(space(14))
+        val totalCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(19), dp(20), dp(19))
+            background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 20, Color.rgb(226, 234, 244))
+        }
+        totalCard.addView(text("ESTIMACIÓN EN BOLÍVARES", 12f, muted, true))
+        result = text("Actualiza la tasa de hoy y calcula tu monto.", 19f, ink, true).apply {
+            setPadding(0, dp(10), 0, dp(12))
+        }
+        totalCard.addView(result)
+        totalCard.addView(text("Incluye el recargo configurado de 0,5 %. El importe final lo determina BDV.", 12f, muted, false))
+        content.addView(totalCard, fullWidth())
+        content.addView(space(14))
+        calculateButton = actionButton("CALCULAR TOTAL", green) {
+            readDetectedLimit()
+            calculateTotal()
+        }
+        content.addView(calculateButton, fullWidth())
+        content.addView(space(10))
+        content.addView(actionButton("START  ·  ABRIR BANCO DE VENEZUELA", blue) {
+            if (!rateVerifiedToday) {
+                result.text = "Primero actualiza y verifica la tasa correspondiente a hoy."
+            } else if (!isObserverEnabled()) {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } else {
+                readDetectedLimit()
+                calculateTotal()
+                val launchIntent = packageManager.getInstalledApplications(0)
+                    .asSequence()
+                    .filter { it.packageName != packageName &&
+                        (it.packageName.contains("bdv", true) || it.packageName.contains("venezuela", true)) }
+                    .mapNotNull { packageManager.getLaunchIntentForPackage(it.packageName) }
+                    .firstOrNull()
+                if (launchIntent != null) startActivity(launchIntent)
+                else result.text = "No encuentro la app BDV instalada. Ábrela manualmente."
             }
-        }, match())
+        }, fullWidth())
+        content.addView(space(16))
+        val note = text(
+            "USO SEGURO  ·  La app observa etiquetas visibles no editables. No lee claves, PIN, OTP ni datos biométricos; tampoco pulsa confirmar ni ejecuta compras. La huella y la confirmación permanecen bajo tu control. La tasa se consulta a través de BCV Today, un servicio independiente y no una API oficial del BCV.",
+            12f, muted, false
+        )
+        note.setPadding(dp(4), dp(4), dp(4), dp(8))
+        content.addView(note, fullWidth())
 
-        root.addView(label(
-            "La app detecta únicamente etiquetas visibles no editables. No lee claves, PIN, OTP, huellas ni campos privados; no rellena ni confirma operaciones. Completa los datos y valida la huella directamente en BDV. La tasa procede de BCV Today, servicio independiente y no API oficial; verifica la fecha valor.",
-            13f
-        ), match())
-
-        setContentView(root)
+        scroll.addView(content)
+        page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(page)
         readDetectedLimit()
         fetchBcvRate()
     }
+
+    private fun card() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(18), dp(18), dp(18), dp(18))
+        background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 20, Color.rgb(226, 234, 244))
+    }
+
+    private fun sectionTitle(title: String, subtitle: String): View {
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, dp(12))
+        }
+        wrap.addView(text(title, 12f, blue, true))
+        wrap.addView(text(subtitle, 13f, muted, false).apply { setPadding(0, dp(3), 0, 0) })
+        return wrap
+    }
+
+    private fun text(value: String, size: Float, color: Int, bold: Boolean) = TextView(this).apply {
+        text = value
+        textSize = size
+        setTextColor(color)
+        typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
+        setLineSpacing(dp(2).toFloat(), 1f)
+    }
+
+    private fun actionButton(label: String, color: Int, action: () -> Unit) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        textSize = 15f
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        setTextColor(Color.WHITE)
+        background = rounded(intArrayOf(color, color), 14)
+        stateListAnimator = null
+        minHeight = dp(52)
+        setPadding(dp(14), dp(10), dp(14), dp(10))
+        setOnClickListener { action() }
+    }
+
+    private fun rounded(colors: IntArray, radius: Int, stroke: Int? = null) = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR, colors
+    ).apply {
+        cornerRadius = dp(radius).toFloat()
+        if (stroke != null) setStroke(dp(1), stroke)
+    }
+
+    private fun space(height: Int) = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(1, dp(height))
+    }
+
+    private fun fullWidth() = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+    )
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     override fun onResume() {
         super.onResume()
@@ -130,7 +247,7 @@ class MainActivity : Activity() {
         limitStatus.text = if (detectedLimitUsd != null) {
             "Límite detectado en BDV: $raw USD."
         } else {
-            "Límite BDV: aún no detectado. Abre la pantalla de compra en BDV."
+            "Límite BDV pendiente: abre la pantalla de compra para detectar el monto máximo visible."
         }
     }
 
@@ -147,8 +264,22 @@ class MainActivity : Activity() {
         return value.toDoubleOrNull()?.takeIf { it.isFinite() }
     }
 
+    private fun parseRateDate(value: String): LocalDate? {
+        val datePart = value.trim().take(10)
+        return try {
+            LocalDate.parse(datePart, DateTimeFormatter.ISO_LOCAL_DATE)
+        } catch (_: Exception) {
+            try {
+                LocalDate.parse(value.trim(), DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
     private fun fetchBcvRate() {
-        rateStatus.text = "Consultando tasa BCV…"
+        rateVerifiedToday = false
+        rateStatus.text = "Consultando tasa publicada para hoy…"
         Thread {
             var rate: Double? = null
             var date = "sin fecha"
@@ -166,9 +297,15 @@ class MainActivity : Activity() {
                     throw IllegalStateException("HTTP ${connection.responseCode}")
                 }
                 val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-                rate = json.optDouble("USD").takeIf { it.isFinite() && it > 0 }
+                val candidate = json.optDouble("USD").takeIf { it.isFinite() && it > 0 }
                 date = json.optString("effective_date", json.optString("date", "sin fecha"))
-                if (rate == null) error = "La respuesta no contiene una tasa USD válida."
+                val effectiveDate = parseRateDate(date)
+                val today = LocalDate.now(ZoneId.of("America/Caracas"))
+                if (candidate == null) throw IllegalStateException("La respuesta no contiene una tasa USD válida.")
+                if (effectiveDate == null || effectiveDate != today) {
+                    throw IllegalStateException("La fuente no publicó una tasa con fecha de hoy ($today). Fecha recibida: $date.")
+                }
+                rate = candidate
             } catch (e: Exception) {
                 error = e.message ?: "No se pudo consultar la tasa."
             } finally {
@@ -177,11 +314,16 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (rate != null) {
                     bcvRate.setText(rate.toString())
-                    rateStatus.text = "Tasa recibida · fecha valor: $date · fuente independiente BCV Today"
+                    rateVerifiedToday = true
+                    rateStatus.text = "✓ Tasa verificada para hoy · $date · BCV Today"
+                    rateStatus.setTextColor(green)
                     calculateTotal()
                 } else {
-                    rateStatus.text = "No se pudo actualizar la tasa: $error"
-                    result.text = "Actualiza la tasa antes de continuar."
+                    bcvRate.setText("")
+                    rateVerifiedToday = false
+                    rateStatus.text = "Tasa no válida para hoy: $error"
+                    rateStatus.setTextColor(Color.rgb(183, 75, 52))
+                    result.text = "No calculamos con una tasa de otro día. Intenta actualizar más tarde."
                 }
             }
         }.start()
@@ -190,17 +332,17 @@ class MainActivity : Activity() {
     private fun calculateTotal() {
         val requested = parseAmount(amount.text.toString())
         val rate = parseAmount(bcvRate.text.toString())
-        if (requested == null || rate == null || requested <= 0 || rate <= 0) {
-            result.text = "Revisa el monto y la tasa BCV."
+        if (!rateVerifiedToday || requested == null || rate == null || requested <= 0 || rate <= 0) {
+            result.text = "Actualiza primero la tasa BCV correspondiente a hoy y revisa el monto."
             return
         }
         val effective = detectedLimitUsd?.let { minOf(requested, it) } ?: requested
         val warning = if (detectedLimitUsd == null) {
-            "\nAviso: límite BDV no detectado; cálculo basado solo en tu objetivo."
+            "\nLímite BDV aún no detectado; se muestra tu objetivo sin validar el límite."
         } else {
-            "\nMonto aplicado: ${fmt.format(effective)} USD."
+            "\nMonto considerado: ${fmt.format(effective)} USD."
         }
-        result.text = "Total estimado: Bs. ${fmt.format(effective * rate * 1.005)}\nIncluye 0,5 % adicional.$warning\nVerifica saldo, tasa y datos en BDV antes de confirmar."
+        result.text = "Bs. ${fmt.format(effective * rate * 1.005)}\nTotal estimado con 0,5 % adicional.$warning"
     }
 
     private fun isObserverEnabled(): Boolean {
@@ -210,9 +352,4 @@ class MainActivity : Activity() {
         ).orEmpty()
         return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
     }
-
-    private fun match() = LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT,
-        ViewGroup.LayoutParams.WRAP_CONTENT
-    )
 }
