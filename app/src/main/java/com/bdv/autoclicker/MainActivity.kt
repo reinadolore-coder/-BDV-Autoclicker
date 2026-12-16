@@ -1,83 +1,84 @@
 package com.bdv.autoclicker
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
-import android.graphics.Typeface
+import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.util.Locale
 
 class MainActivity : Activity() {
-    private lateinit var status: TextView
-    private lateinit var startButton: Button
+    private lateinit var amount: EditText
+    private lateinit var bcvRate: EditText
+    private lateinit var result: TextView
+    private val fmt = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(28, 36, 28, 28)
-            setBackgroundColor(0xFFF5F7FA.toInt())
+            setPadding(28, 32, 28, 24)
+            setBackgroundColor(0xFFF4F6F8.toInt())
         }
-
-        val title = TextView(this).apply {
-            text = "BDV AUTOCLICKER"
-            textSize = 25f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(0xFF142B4A.toInt())
-            gravity = Gravity.CENTER
+        fun label(value: String, size: Float = 16f) = TextView(this).apply {
+            text = value; textSize = size; setTextColor(0xFF243447.toInt())
+            setPadding(0, 12, 0, 6)
         }
-
-        val subtitle = TextView(this).apply {
-            text = "Asistente para el flujo de compra de divisas"
-            textSize = 16f
-            setTextColor(0xFF425466.toInt())
-            gravity = Gravity.CENTER
-            setPadding(0, 12, 0, 28)
+        root.addView(label("BDV AUTOCLICKER", 24f))
+        root.addView(label("Preparación de compra de divisas"))
+        amount = EditText(this).apply {
+            hint = "Monto solicitado en USD (ej. 500)"
+            inputType = 8194
+            setText("500")
         }
-
-        status = TextView(this).apply {
-            text = "Estado: detenido"
-            textSize = 16f
-            setTextColor(0xFF263238.toInt())
-            gravity = Gravity.CENTER
-            setPadding(0, 18, 0, 18)
+        bcvRate = EditText(this).apply {
+            hint = "Tasa BCV (Bs por USD)"
+            inputType = 8194
         }
-
-        startButton = Button(this).apply {
-            text = "INICIAR GUÍA"
-            textSize = 16f
-            setOnClickListener { toggleGuide() }
+        root.addView(label("Monto objetivo (USD)")); root.addView(amount, match())
+        root.addView(label("Tasa BCV vigente (Bs/USD)")); root.addView(bcvRate, match())
+        root.addView(label("Recargo configurado: 0,5 %"))
+        result = label("Introduce la tasa BCV para calcular el total.")
+        root.addView(result, match())
+        val calculate = Button(this).apply {
+            text = "CALCULAR TOTAL"
+            setOnClickListener { calculateTotal() }
         }
-
-        val safety = TextView(this).apply {
-            text = "Por seguridad, esta aplicación no introduce claves ni códigos y no confirma compras. Verifica los datos y realiza manualmente cualquier operación en el canal oficial del banco."
-            textSize = 14f
-            setTextColor(0xFF5B6573.toInt())
-            setPadding(4, 28, 4, 0)
+        root.addView(calculate, match())
+        val start = Button(this).apply {
+            text = "START — ABRIR BDV"
+            setOnClickListener {
+                val rate = bcvRate.text.toString().trim().replace(',', '.').toDoubleOrNull()
+                if (rate == null || rate <= 0) {
+                    result.text = "Introduce una tasa BCV vigente antes de iniciar."
+                } else {
+                    calculateTotal()
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+            }
         }
-
-        root.addView(title, matchWidth())
-        root.addView(subtitle, matchWidth())
-        root.addView(status, matchWidth())
-        root.addView(startButton, matchWidth())
-        root.addView(safety, matchWidth())
+        root.addView(start, match())
+        root.addView(label("Activa «BDV Autoclicker» en Accesibilidad. Android exige que lo habilites manualmente. La huella la valida Android contigo. La app no captura claves, PIN ni códigos, y se detiene antes de confirmar la compra.", 13f), match())
         setContentView(root)
     }
 
-    private var guideRunning = false
-
-    private fun toggleGuide() {
-        guideRunning = !guideRunning
-        status.text = if (guideRunning) "Estado: guía iniciada" else "Estado: detenido"
-        startButton.text = if (guideRunning) "DETENER GUÍA" else "INICIAR GUÍA"
+    private fun calculateTotal() {
+        val usd = amount.text.toString().trim().replace(',', '.').toDoubleOrNull()
+        val rate = bcvRate.text.toString().trim().replace(',', '.').toDoubleOrNull()
+        result.text = if (usd == null || rate == null || usd <= 0 || rate <= 0) {
+            "Revisa el monto y la tasa BCV."
+        } else {
+            "Total estimado: Bs. ${fmt.format(usd * rate * 1.005)}\nIncluye 0,5 % adicional. La tasa debe verificarse con BCV."
+        }
     }
 
-    private fun matchWidth() = LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT,
-        ViewGroup.LayoutParams.WRAP_CONTENT
-    )
+    private fun match() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
 }
