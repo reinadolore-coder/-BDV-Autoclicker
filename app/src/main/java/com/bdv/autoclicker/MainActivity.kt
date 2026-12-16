@@ -25,6 +25,8 @@ class MainActivity : Activity() {
     private lateinit var rateStatus: TextView
     private lateinit var limitStatus: TextView
     private var detectedLimitUsd: Double? = null
+    private lateinit var limitStatus: TextView
+    private var detectedLimitUsd: Double? = null
     private var detectedLimitText: String? = null
     private val fmt = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
     private val rateEndpoint = "https://bcv.today/api/v1/rate.json"
@@ -56,6 +58,9 @@ class MainActivity : Activity() {
         root.addView(label("Tasa BCV vigente (Bs/USD)")); root.addView(bcvRate, match())
         rateStatus = label("Consultando tasa BCV…", 13f)
         root.addView(rateStatus, match())
+        limitStatus = label("Límite BDV: aún no detectado. Abre la pantalla de compra en BDV y vuelve aquí.", 14f)
+        root.addView(limitStatus, match())
+        root.addView(Button(this).apply { text = "ACTUALIZAR LÍMITE DETECTADO"; setOnClickListener { readDetectedLimit(); calculateTotal() } }, match())
         val refresh = Button(this).apply {
             text = "ACTUALIZAR TASA BCV"
             setOnClickListener { fetchBcvRate() }
@@ -129,6 +134,28 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::limitStatus.isInitialized) { readDetectedLimit(); calculateTotal() }
+    }
+
+    private fun readDetectedLimit() {
+        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        val raw = prefs.getString("limit_text", null)
+        detectedLimitUsd = prefs.getString("limit_usd", null)?.toDoubleOrNull()?.takeIf { it > 0 }
+        limitStatus.text = if (detectedLimitUsd != null) "Límite detectado en BDV: $raw USD." else "Límite BDV: aún no detectado. Abre la pantalla de compra en BDV y vuelve aquí."
+    }
+
+    private fun parseAmount(input: String): Double? {
+        var s = input.trim().replace(" ", "").replace("$", "")
+        s = when {
+            s.contains(',') && s.contains('.') -> if (s.lastIndexOf(',') > s.lastIndexOf('.')) s.replace(".", "").replace(',', '.') else s.replace(",", "")
+            s.contains(',') -> s.replace(',', '.')
+            else -> s
+        }
+        return s.toDoubleOrNull()?.takeIf { it.isFinite() }
+    }
+
     private fun fetchBcvRate() {
         rateStatus.text = "Consultando tasa BCV…"
         Thread {
@@ -192,9 +219,8 @@ class MainActivity : Activity() {
             return
         }
         val effective = detectedLimitUsd?.let { minOf(requested, it) } ?: requested
-        val total = effective * rate * 1.005
-        val limitLine = if (detectedLimitUsd == null) "\nAviso: sin límite BDV detectado; se muestra el cálculo sobre tu objetivo." else "\nMonto aplicado: ${fmt.format(effective)} USD (menor entre objetivo y límite BDV)."
-        result.text = "Total estimado: Bs. ${fmt.format(total)}\nIncluye 0,5 % adicional.$limitLine\nVerifica saldo, tasa y datos en BDV antes de confirmar."
+        val note = if (detectedLimitUsd == null) "\\nAviso: límite BDV no detectado; cálculo basado solo en tu objetivo." else "\\nMonto aplicado: ${fmt.format(effective)} USD (menor entre objetivo y límite BDV)."
+        result.text = "Total estimado: Bs. ${fmt.format(effective * rate * 1.005)}\\nIncluye 0,5 % adicional.$note\\nVerifica saldo, tasa y datos en BDV antes de confirmar."
     }
 
     private fun match() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
