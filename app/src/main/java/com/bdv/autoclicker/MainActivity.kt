@@ -8,7 +8,6 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
@@ -25,7 +24,7 @@ class MainActivity : Activity() {
         }
 
         val title = TextView(this).apply {
-            text = "BDV AUTCLICKER"
+            text = "BDV AUTOCLICKER"
             textSize = 25f
             setTypeface(null, Typeface.BOLD)
             setTextColor(0xFF142B4A.toInt())
@@ -51,20 +50,7 @@ class MainActivity : Activity() {
         startButton = Button(this).apply {
             text = "INICIAR GUÍA"
             textSize = 16f
-            setOnClickListener {
-                status.text = "Estado: guía iniciada"
-                text = "DETENER GUÍA"
-                Toast.makeText(
-                    this@MainActivity,
-                    "Guía lista. Revisa cada dato directamente en el banco.",
-                    Toast.LENGTH_LONG
-                ).show()
-                setOnClickListener {
-                    status.text = "Estado: detenido"
-                    text = "INICIAR GUÍA"
-                    setOnClickListener { startGuide() }
-                }
-            }
+            setOnClickListener { toggleGuide() }
         }
 
         val safety = TextView(this).apply {
@@ -82,14 +68,12 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
-    private fun startGuide() {
-        status.text = "Estado: guía iniciada"
-        startButton.text = "DETENER GUÍA"
-        startButton.setOnClickListener {
-            status.text = "Estado: detenido"
-            startButton.text = "INICIAR GUÍA"
-            startButton.setOnClickListener { startGuide() }
-        }
+    private var guideRunning = false
+
+    private fun toggleGuide() {
+        guideRunning = !guideRunning
+        status.text = if (guideRunning) "Estado: guía iniciada" else "Estado: detenido"
+        startButton.text = if (guideRunning) "DETENER GUÍA" else "INICIAR GUÍA"
     }
 
     private fun matchWidth() = LinearLayout.LayoutParams(
