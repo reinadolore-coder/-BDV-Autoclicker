@@ -11,6 +11,9 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
@@ -19,7 +22,9 @@ class MainActivity : Activity() {
     private lateinit var amount: EditText
     private lateinit var bcvRate: EditText
     private lateinit var result: TextView
+    private lateinit var rateStatus: TextView
     private val fmt = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
+    private val rateEndpoint = "https://bcv.today/api/v1/rate.json"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,8 +51,15 @@ class MainActivity : Activity() {
         }
         root.addView(label("Monto objetivo (USD)")); root.addView(amount, match())
         root.addView(label("Tasa BCV vigente (Bs/USD)")); root.addView(bcvRate, match())
+        rateStatus = label("Consultando tasa BCV…", 13f)
+        root.addView(rateStatus, match())
+        val refresh = Button(this).apply {
+            text = "ACTUALIZAR TASA BCV"
+            setOnClickListener { fetchBcvRate() }
+        }
+        root.addView(refresh, match())
         root.addView(label("Recargo configurado: 0,5 %"))
-        result = label("Introduce la tasa BCV para calcular el total.")
+        result = label("Calculando…")
         root.addView(result, match())
         val calculate = Button(this).apply {
             text = "CALCULAR TOTAL"
@@ -59,7 +71,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val rate = bcvRate.text.toString().trim().replace(',', '.').toDoubleOrNull()
                 if (rate == null || rate <= 0) {
-                    result.text = "Introduce una tasa BCV vigente antes de iniciar."
+                    result.text = "No hay una tasa válida. Actualiza la tasa BCV antes de iniciar."
                 } else {
                     calculateTotal()
                     if (isObserverEnabled()) {
@@ -77,8 +89,50 @@ class MainActivity : Activity() {
             }
         }
         root.addView(start, match())
-        root.addView(label("Activa «BDV Autoclicker» en Accesibilidad. Android exige que lo habilites manualmente. La huella la valida Android contigo. La app no captura claves, PIN ni códigos, y se detiene antes de confirmar la compra.", 13f), match())
+        root.addView(label("La tasa se consulta a través de BCV Today, un servicio independiente que replica datos publicados por el BCV; no es una API oficial del banco. Comprueba la fecha valor antes de usarla. Activa «BDV Autoclicker» en Accesibilidad. La huella la validas tú en Android. La app no captura claves, PIN ni códigos y se detiene antes de confirmar la compra.", 13f), match())
         setContentView(root)
+        fetchBcvRate()
+    }
+
+    private fun fetchBcvRate() {
+        rateStatus.text = "Consultando tasa BCV…"
+        Thread {
+            var rate: Double? = null
+            var effectiveDate = ""
+            var error = ""
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(rateEndpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10000
+                    readTimeout = 10000
+                    setRequestProperty("Cache-Control", "no-cache")
+                    setRequestProperty("Accept", "application/json")
+                }
+                if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                    throw IllegalStateException("HTTP ${connection.responseCode}")
+                }
+                val body = connection.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(body)
+                rate = json.optDouble("USD").takeIf { it.isFinite() && it > 0 }
+                effectiveDate = json.optString("effective_date", json.optString("date", "sin fecha"))
+                if (rate == null) error = "La respuesta no contiene una tasa USD válida."
+            } catch (e: Exception) {
+                error = e.message ?: "No se pudo consultar la tasa."
+            } finally {
+                connection?.disconnect()
+            }
+            runOnUiThread {
+                if (rate != null) {
+                    bcvRate.setText(rate.toString())
+                    rateStatus.text = "Tasa recibida · fecha valor: $effectiveDate · fuente independiente BCV Today"
+                    calculateTotal()
+                } else {
+                    rateStatus.text = "No se pudo actualizar la tasa: $error. No se inventó ningún valor."
+                    result.text = "Actualiza la tasa antes de continuar."
+                }
+            }
+        }.start()
     }
 
     private fun isObserverEnabled(): Boolean {
@@ -93,7 +147,7 @@ class MainActivity : Activity() {
         result.text = if (usd == null || rate == null || usd <= 0 || rate <= 0) {
             "Revisa el monto y la tasa BCV."
         } else {
-            "Total estimado: Bs. ${fmt.format(usd * rate * 1.005)}\nIncluye 0,5 % adicional. La tasa debe verificarse con BCV."
+            "Total estimado: Bs. ${fmt.format(usd * rate * 1.005)}\nIncluye 0,5 % adicional. Confirma que la fecha valor sea la vigente."
         }
     }
 
