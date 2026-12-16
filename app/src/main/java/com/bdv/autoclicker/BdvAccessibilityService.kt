@@ -45,7 +45,7 @@ class BdvAccessibilityService : AccessibilityService() {
 
         collect(root)
         val joined = labels.joinToString(" ").lowercase()
-        val limitMatch = Regex("""monto\\s+m[aá]ximo[^0-9]{0,100}([0-9][0-9.,]*)""")
+        val limitMatch = Regex("""monto\s+m[aá]ximo[^0-9]{0,100}([0-9][0-9.,]*)""")
             .find(joined)
         if (limitMatch != null) {
             val raw = limitMatch.groupValues[1]
@@ -123,7 +123,7 @@ class BdvAccessibilityService : AccessibilityService() {
                 val label = child.text?.toString()?.trim()
                     ?: child.contentDescription?.toString()?.trim().orEmpty()
                 if (label.equals("monto", ignoreCase = true) ||
-                    label.matches(Regex("""monto\\s*\\(usd\\)""", RegexOption.IGNORE_CASE))) {
+                    label.matches(Regex("""monto\s*\\(usd\\)""", RegexOption.IGNORE_CASE))) {
                     hasAmountLabel = true
                 }
             }
