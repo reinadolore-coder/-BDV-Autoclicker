@@ -59,7 +59,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            setPadding(dp(14), dp(12), dp(14), dp(16))
+            setPadding(dp(10), dp(7), dp(10), dp(10))
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -67,73 +67,73 @@ class MainActivity : Activity() {
 
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(16), dp(18), dp(16))
+            setPadding(dp(13), dp(10), dp(13), dp(10))
             background = rounded(intArrayOf(navy, Color.rgb(35, 53, 75)), 20)
         }
         hero.addView(text("BDV  •  ASISTENTE", 13f, Color.rgb(177, 216, 255), true))
-        hero.addView(text("Compra de divisas", 27f, Color.WHITE, true).apply {
-            setPadding(0, dp(7), 0, dp(5))
+        hero.addView(text("Compra de divisas", 21f, Color.WHITE, true).apply {
+            setPadding(0, dp(4), 0, dp(2))
         })
-        hero.addView(text("Prepara tu cálculo con la tasa BCV del día y el límite que indique el banco.", 14f, Color.rgb(224, 235, 250), false))
+        hero.addView(text("Calcula tu compra con la tasa del día.", 12f, Color.rgb(224, 235, 250), false))
         content.addView(hero, fullWidth())
 
-        content.addView(space(9))
+        content.addView(space(5))
         val rateCard = card()
         rateCard.addView(sectionTitle("TASA BCV DEL DÍA", "Actualización diaria"))
         bcvRate = EditText(this).apply {
             hint = "Esperando tasa de hoy…"
             inputType = 8194
-            textSize = 20f
+            textSize = 17f
             setTextColor(ink)
             setHintTextColor(Color.LTGRAY)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setSingleLine(true)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setPadding(dp(7), dp(2), dp(7), dp(2))
             background = rounded(intArrayOf(Color.rgb(246, 249, 253), Color.rgb(246, 249, 253)), 14, Color.rgb(225, 232, 242))
         }
         rateCard.addView(bcvRate, fullWidth())
         rateStatus = text("Consultando la tasa vigente…", 12f, muted, false).apply {
-            setPadding(0, dp(9), 0, dp(4))
+            setPadding(0, dp(5), 0, dp(2))
         }
         rateCard.addView(rateStatus)
         rateCard.addView(actionButton("Actualizar tasa", navy) { fetchBcvRate() }, fullWidth())
         content.addView(rateCard, fullWidth())
 
-        content.addView(space(8))
+        content.addView(space(5))
         val amountCard = card()
         amountCard.addView(sectionTitle("TU MONTO OBJETIVO", "Sin límite fijo en la app"))
         amount = EditText(this).apply {
             hint = "Ejemplo: 500"
             inputType = 8194
             setText("500")
-            textSize = 20f
+            textSize = 18f
             setTextColor(ink)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setSingleLine(true)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
             background = rounded(intArrayOf(Color.rgb(246, 249, 253), Color.rgb(246, 249, 253)), 14, Color.rgb(225, 232, 242))
         }
         amountCard.addView(amount, fullWidth())
         limitStatus = text("Límite BDV pendiente: abre la pantalla de compra para detectar el monto máximo visible.", 13f, muted, false).apply {
-            setPadding(0, dp(7), 0, dp(5))
+            setPadding(0, dp(4), 0, dp(2))
         }
         amountCard.addView(limitStatus)
         content.addView(amountCard, fullWidth())
 
-        content.addView(space(14))
+        content.addView(space(5))
         val totalCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setPadding(dp(11), dp(9), dp(11), dp(9))
             background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 20, Color.rgb(226, 234, 244))
         }
-        totalCard.addView(text("ESTIMACIÓN EN BOLÍVARES", 12f, muted, true))
-        result = text("Actualiza la tasa de hoy y calcula tu monto.", 19f, ink, true).apply {
-            setPadding(0, dp(6), 0, dp(7))
+        totalCard.addView(text("TOTAL ESTIMADO", 11f, muted, true))
+        result = text("Actualiza la tasa y calcula el monto.", 16f, ink, true).apply {
+            setPadding(0, dp(3), 0, dp(4))
         }
         totalCard.addView(result)
-        totalCard.addView(text("Incluye el recargo configurado de 0,5 %. El importe final lo determina BDV.", 12f, muted, false))
+        totalCard.addView(text("Incluye 0,5 % adicional. El importe final lo determina BDV.", 10f, muted, false))
         content.addView(totalCard, fullWidth())
-        content.addView(space(14))
+        content.addView(space(5))
         val quickActions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -146,14 +146,14 @@ class MainActivity : Activity() {
             readDetectedLimit()
             calculateTotal()
         }
-        quickActions.addView(updateLimitButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply {
+        quickActions.addView(updateLimitButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply {
             marginEnd = dp(6)
         })
-        quickActions.addView(calculateButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply {
+        quickActions.addView(calculateButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply {
             marginStart = dp(6)
         })
         content.addView(quickActions, fullWidth())
-        content.addView(space(7))
+        content.addView(space(5))
         content.addView(actionButton("START  ·  ABRIR BANCO DE VENEZUELA", cyan) {
             val configuredUsd = parseAmount(amount.text.toString())
             if (configuredUsd != null && configuredUsd > 0) {
@@ -178,10 +178,10 @@ class MainActivity : Activity() {
                 else result.text = "No encuentro la app BDV instalada. Ábrela manualmente."
             }
         }, fullWidth())
-        content.addView(space(16))
+        content.addView(space(8))
         val note = text(
             "USO SEGURO  ·  La app observa etiquetas visibles no editables. No lee claves, PIN, OTP ni datos biométricos; tampoco pulsa confirmar ni ejecuta compras. La huella y la confirmación permanecen bajo tu control. La tasa se consulta a través de BCV Today, un servicio independiente y no una API oficial del BCV.",
-            12f, muted, false
+            10f, muted, false
         )
         note.setPadding(dp(3), dp(2), dp(3), dp(4))
         content.addView(note, fullWidth())
@@ -195,17 +195,17 @@ class MainActivity : Activity() {
 
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(14), dp(13), dp(14), dp(13))
+        setPadding(dp(11), dp(9), dp(11), dp(9))
         background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 20, Color.rgb(226, 234, 244))
     }
 
     private fun sectionTitle(title: String, subtitle: String): View {
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, dp(7))
+            setPadding(0, 0, 0, dp(4))
         }
-        wrap.addView(text(title, 12f, blue, true))
-        wrap.addView(text(subtitle, 13f, muted, false).apply { setPadding(0, dp(3), 0, 0) })
+        wrap.addView(text(title, 11f, blue, true))
+        wrap.addView(text(subtitle, 11f, muted, false).apply { setPadding(0, dp(3), 0, 0) })
         return wrap
     }
 
@@ -220,13 +220,13 @@ class MainActivity : Activity() {
     private fun actionButton(label: String, color: Int, action: () -> Unit) = Button(this).apply {
         text = label
         isAllCaps = false
-        textSize = 13f
+        textSize = 12f
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         setTextColor(Color.WHITE)
         background = rounded(intArrayOf(color, color), 14)
         stateListAnimator = null
-        minHeight = dp(42)
-        setPadding(dp(10), dp(5), dp(10), dp(5))
+        minHeight = dp(36)
+        setPadding(dp(7), dp(2), dp(7), dp(2))
         setOnClickListener { action() }
     }
 
