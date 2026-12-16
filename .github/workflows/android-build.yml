@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -79,3 +79,14 @@ jobs:
           name: BDV-Autoclicker-release-signed
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
+      - name: Publish direct APK download
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="bdv-test-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" app/build/outputs/apk/release/app-release.apk \
+            --title "BDV Autoclicker - prueba ${GITHUB_RUN_NUMBER}" \
+            --notes "Versión de prueba. Requiere validación en un dispositivo Android con la app oficial BDV. No confirma ni ejecuta compras." \
+            --prerelease
