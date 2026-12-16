@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">BDV Autoclicker</string>
+    <string name="accessibility_description">Detecta avisos visibles de BDVApp sin pulsar botones ni leer campos editables.</string>
+</resources>
