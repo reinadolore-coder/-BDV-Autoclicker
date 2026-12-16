@@ -41,6 +41,22 @@ class BdvAccessibilityService : AccessibilityService() {
         val joined = labels.joinToString(" ").lowercase()
         val limitMatch = Regex("""monto\s+m[aá]ximo[^0-9]{0,100}([0-9][0-9.,]*)""")
             .find(joined)
+        if (limitMatch != null) {
+            val raw = limitMatch.groupValues[1]
+            val normalizedAmount = when {
+                raw.contains(',') && raw.contains('.') -> if (raw.lastIndexOf(',') > raw.lastIndexOf('.')) raw.replace(".", "").replace(',', '.') else raw.replace(",", "")
+                raw.contains(',') -> raw.replace(',', '.')
+                else -> raw
+            }
+            val numericLimit = normalizedAmount.toDoubleOrNull()
+            if (numericLimit != null && numericLimit > 0) {
+                getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                    .putString("limit_text", raw)
+                    .putString("limit_usd", numericLimit.toString())
+                    .apply()
+            }
+        }
+
         val notice = when {
             limitMatch != null ->
                 "Límite indicado por BDV: ${limitMatch.groupValues[1]} USD. Usa el límite que aparezca en esta pantalla; no hay un valor fijo."
