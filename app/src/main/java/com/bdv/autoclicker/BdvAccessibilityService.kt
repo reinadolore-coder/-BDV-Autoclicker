@@ -1,16 +1,22 @@
 package com.bdv.autoclicker
 
 import android.accessibilityservice.AccessibilityService
+import android.os.Bundle
+import android.text.InputType
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
 
 /**
  * Observes visible BDV labels and reports the limit actually displayed.
- * It does not read editable fields, perform gestures, click bank controls,
- * or confirm financial actions.
+ * It may fill only a uniquely labelled numeric "Monto" field with the
+ * amount configured by the user. It never reads editable-field contents,
+ * credentials, OTPs, PINs, or biometric data, and never clicks/continues
+ * or confirms a bank operation.
  */
 class BdvAccessibilityService : AccessibilityService() {
     private var lastNotice = ""
+    private var lastFilledFieldKey = ""
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null ||
@@ -24,7 +30,7 @@ class BdvAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow ?: return
         val labels = mutableListOf<String>()
 
-        fun collect(node: android.view.accessibility.AccessibilityNodeInfo?) {
+        fun collect(node: AccessibilityNodeInfo?) {
             if (node == null || labels.size >= 160) return
             val cls = node.className?.toString().orEmpty()
             val text = node.text?.toString().orEmpty()
@@ -39,7 +45,7 @@ class BdvAccessibilityService : AccessibilityService() {
 
         collect(root)
         val joined = labels.joinToString(" ").lowercase()
-        val limitMatch = Regex("""monto\s+m[aá]ximo[^0-9]{0,100}([0-9][0-9.,]*)""")
+        val limitMatch = Regex("""monto\\s+m[aá]ximo[^0-9]{0,100}([0-9][0-9.,]*)""")
             .find(joined)
         if (limitMatch != null) {
             val raw = limitMatch.groupValues[1]
@@ -57,6 +63,33 @@ class BdvAccessibilityService : AccessibilityService() {
             }
         }
 
+        val target = getSharedPreferences("bdv_state", MODE_PRIVATE)
+            .getString("target_usd", null)?.trim()
+        val amountLabelVisible = labels.any { it.trim().startsWith("monto", ignoreCase = true) }
+        if (!amountLabelVisible) lastFilledFieldKey = ""
+
+        if (!target.isNullOrBlank() && target.toDoubleOrNull()?.let { it > 0 && it.isFinite() } == true) {
+            val amountField = findUniquelyLabelledAmountField(root)
+            if (amountField != null) {
+                val inputClass = amountField.inputType and InputType.TYPE_MASK_CLASS
+                val numericField = inputClass == InputType.TYPE_CLASS_NUMBER ||
+                    inputClass == InputType.TYPE_CLASS_PHONE
+                val fieldKey = "${packageName}:${amountField.windowId}:${amountField.viewIdResourceName ?: "monto"}:${target}"
+                if (numericField && !amountField.isPassword && fieldKey != lastFilledFieldKey) {
+                    val args = Bundle().apply {
+                        putCharSequence(
+                            AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                            target
+                        )
+                    }
+                    if (amountField.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                        lastFilledFieldKey = fieldKey
+                        Toast.makeText(this, "Monto objetivo colocado. Revisa el valor antes de continuar.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+
         val notice = when {
             limitMatch != null ->
                 "Límite indicado por BDV: ${limitMatch.groupValues[1]} USD. Usa el límite que aparezca en esta pantalla; no hay un valor fijo."
@@ -71,6 +104,38 @@ class BdvAccessibilityService : AccessibilityService() {
             lastNotice = notice
             Toast.makeText(this, notice, Toast.LENGTH_LONG).show()
         }
+    }
+
+    /**
+     * Only returns an editable numeric field when its immediate parent also
+     * exposes a clear "Monto" label and contains exactly one editable child.
+     * Ambiguous layouts are deliberately left untouched.
+     */
+    private fun findUniquelyLabelledAmountField(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (node == null) return null
+        var hasAmountLabel = false
+        val editableChildren = mutableListOf<AccessibilityNodeInfo>()
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            if (child.isEditable) {
+                editableChildren.add(child)
+            } else {
+                val label = child.text?.toString()?.trim()
+                    ?: child.contentDescription?.toString()?.trim().orEmpty()
+                if (label.equals("monto", ignoreCase = true) ||
+                    label.matches(Regex("""monto\\s*\\(usd\\)""", RegexOption.IGNORE_CASE))) {
+                    hasAmountLabel = true
+                }
+            }
+        }
+        if (hasAmountLabel && editableChildren.size == 1) {
+            return editableChildren.first()
+        }
+        for (i in 0 until node.childCount) {
+            val found = findUniquelyLabelledAmountField(node.getChild(i))
+            if (found != null) return found
+        }
+        return null
     }
 
     override fun onInterrupt() { }
