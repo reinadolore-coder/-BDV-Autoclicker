@@ -64,6 +64,7 @@ jobs:
             echo "Using configured release signing key."
           else
             echo "::warning::Configured keystore could not be validated. Creating a temporary CI signing key; this APK will not be compatible with future updates signed by another key."
+            rm -f "$KEYSTORE"
             STORE_PASS="$(openssl rand -hex 24)"
             KEY_PASS="$(openssl rand -hex 24)"
             KEY_ALIAS="bdv-ci-temporary"
