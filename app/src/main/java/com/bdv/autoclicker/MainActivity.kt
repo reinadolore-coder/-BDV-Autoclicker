@@ -175,23 +175,16 @@ class MainActivity : Activity() {
                     .putString("target_usd", amount.text.toString().trim())
                     .apply()
             }
+            val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
             if (!isObserverEnabled()) {
+                prefs.edit().putBoolean("start_pending_accessibility", true)
+                    .putBoolean("automation_active", false).apply()
+                result.text = "Activa el servicio de accesibilidad BDV. Al regresar, START abrirá el banco automáticamente."
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             } else {
-                readDetectedLimit()
-                if (rateVerifiedToday) calculateTotal()
-                else result.text = "Abriendo BDV. Actualiza la tasa cuando regreses."
-                val launchIntent = packageManager.getInstalledApplications(0)
-                    .asSequence()
-                    .filter { it.packageName != packageName &&
-                        (it.packageName.contains("bdv", true) || it.packageName.contains("venezuela", true)) }
-                    .mapNotNull { packageManager.getLaunchIntentForPackage(it.packageName) }
-                    .firstOrNull()
-                if (launchIntent != null) {
-                    startActivity(launchIntent)
-                } else {
-                    result.text = "No pude localizar BDV automáticamente. Abre Banco de Venezuela desde su icono."
-                }
+                prefs.edit().putBoolean("start_pending_accessibility", false)
+                    .putBoolean("automation_active", true).apply()
+                launchBdv()
             }
         }, fullWidth())
         content.addView(space(8))
@@ -268,6 +261,31 @@ class MainActivity : Activity() {
         if (::limitStatus.isInitialized) {
             readDetectedLimit()
             if (::result.isInitialized && ::amount.isInitialized && ::bcvRate.isInitialized) calculateTotal()
+            val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+            if (prefs.getBoolean("start_pending_accessibility", false) && isObserverEnabled()) {
+                prefs.edit().putBoolean("start_pending_accessibility", false)
+                    .putBoolean("automation_active", true).apply()
+                launchBdv()
+            }
+        }
+    }
+
+    private fun launchBdv() {
+        readDetectedLimit()
+        if (rateVerifiedToday) calculateTotal()
+        else result.text = "START activo. Abriendo BDV; actualiza la tasa al regresar."
+        val launchIntent = packageManager.getInstalledApplications(0)
+            .asSequence()
+            .filter { it.packageName != packageName &&
+                (it.packageName.contains("bdv", true) || it.packageName.contains("venezuela", true)) }
+            .mapNotNull { packageManager.getLaunchIntentForPackage(it.packageName) }
+            .firstOrNull()
+        if (launchIntent != null) {
+            startActivity(launchIntent)
+        } else {
+            getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                .putBoolean("automation_active", false).apply()
+            result.text = "No pude localizar BDV automáticamente. Abre Banco de Venezuela desde su icono."
         }
     }
 
