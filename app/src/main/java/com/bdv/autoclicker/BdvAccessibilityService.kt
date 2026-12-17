@@ -413,7 +413,7 @@ class BdvAccessibilityService : AccessibilityService() {
             }
         }
 
-        val limitMatch = Regex("""monto\\s+m[aá]ximo[^0-9]{0,100}([0-9][0-9.,]*)""")
+        val limitMatch = Regex("""monto\s+m[aá]ximo[^0-9]{0,100}([0-9][0-9.,]*)""")
             .find(joined)
         val flowPrefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         if (limitMatch != null) {
@@ -449,7 +449,7 @@ class BdvAccessibilityService : AccessibilityService() {
 
         val amountField = findUniquelyLabelledAmountField(root)
         val amountLabelVisible = labels.any { it.trim().equals("monto", true) } ||
-            labels.any { it.trim().matches(Regex("""monto\\s*\\(usd\\)""", RegexOption.IGNORE_CASE)) }
+            labels.any { it.trim().matches(Regex("""monto\s*\\(usd\\)""", RegexOption.IGNORE_CASE)) }
         if (!amountLabelVisible) lastFilledFieldKey = ""
 
         // First pass: 500 USD is only a probe to make BDV reveal the per-operation
@@ -553,7 +553,7 @@ class BdvAccessibilityService : AccessibilityService() {
                                     // On some BDV versions the large form is a canvas and
                                     // its maximum is invisible to AccessibilityNodeInfo.
                                     // Read the exact "Monto máximo" notice locally with OCR.
-                                    val maxMatch = Regex("""monto\\s+m[aá]ximo[^0-9]{0,100}([0-9][0-9.,]*)""")
+                                    val maxMatch = Regex("""monto\s+m[aá]ximo[^0-9]{0,100}([0-9][0-9.,]*)""")
                                         .find(result.text.lowercase())
                                     if (maxMatch != null) {
                                         val raw = maxMatch.groupValues[1]
