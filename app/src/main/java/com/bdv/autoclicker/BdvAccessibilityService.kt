@@ -10,17 +10,18 @@ import java.math.BigDecimal
 
 /**
  * Observes visible BDV labels and reports the limit actually displayed.
- * It may click only unique, exact "Divisas" and "Compra" menu labels,
- * and fill only a uniquely labelled numeric "Monto" field with the
- * amount configured by the user. It never reads editable-field contents,
- * credentials, OTPs, PINs, or biometric data, and never advances forms,
- * clicks Continue, or confirms a bank operation.
+ * It may click unique, exact "Divisas", "Compra", and non-final "Continuar"
+ * controls only when their clickable ancestor is enabled. Disabled controls
+ * are retried on subsequent accessibility events; no timed blind taps are used.
+ * It fills only a uniquely labelled numeric "Monto" field. It never reads
+ * editable-field contents, credentials, OTPs, PINs, or biometric data, and
+ * never clicks "Comprar", biometric approval, or final transaction controls.
  */
 class BdvAccessibilityService : AccessibilityService() {
     private var lastNotice = ""
     private var lastFilledFieldKey = ""
-    private var lastNavigationKey = ""
-    private var lastNavigationScreenSignature = ""
+    private var lastActionKey = ""
+    private var lastActionScreenSignature = ""
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null ||
@@ -50,22 +51,24 @@ class BdvAccessibilityService : AccessibilityService() {
         collect(root)
         val joined = labels.joinToString(" ").lowercase()
 
-        // Navigate only through unambiguous, exact menu labels. Never tap
-        // account rows, amount controls, Continue, or transaction buttons.
-        val navigationTarget = when {
+        // Event-driven progression: prefer the menu's Compra option, then
+        // a non-final Continuar button. Never tap Comprar or final approvals.
+        // If the control is disabled, do not mark it as handled: a later
+        // window-content event will retry after BDV enables it.
+        val actionTarget = when {
             labels.any { it.trim().equals("Compra", ignoreCase = true) } -> "Compra"
             labels.any { it.trim().equals("Divisas", ignoreCase = true) } -> "Divisas"
+            labels.any { it.trim().equals("Continuar", ignoreCase = true) } -> "Continuar"
             else -> null
         }
-        if (navigationTarget != null) {
-            val navigationKey = "$packageName:${root.windowId}:$navigationTarget"
+        if (actionTarget != null) {
+            val actionKey = "$packageName:${root.windowId}:$actionTarget"
             val screenSignature = labels.joinToString("|").lowercase()
-            if (navigationKey != lastNavigationKey &&
-                screenSignature != lastNavigationScreenSignature) {
-                val clicked = clickUniqueExactLabel(root, navigationTarget)
+            if (actionKey != lastActionKey || screenSignature != lastActionScreenSignature) {
+                val clicked = clickUniqueExactLabel(root, actionTarget)
                 if (clicked) {
-                    lastNavigationKey = navigationKey
-                    lastNavigationScreenSignature = screenSignature
+                    lastActionKey = actionKey
+                    lastActionScreenSignature = screenSignature
                 }
             }
         }
