@@ -622,7 +622,6 @@ class BdvAccessibilityService : AccessibilityService() {
                                                         state.edit().putString("last_service_status", "OCR detectó máximo BDV: $raw USD, pero Android rechazó Atrás; se reintentará.").apply()
                                                     }
                                                     return@addOnSuccessListener
-                                                return@addOnSuccessListener
                                             }
                                         }
                                     }
