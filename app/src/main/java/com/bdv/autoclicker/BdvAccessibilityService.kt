@@ -1,6 +1,17 @@
 package com.bdv.autoclicker
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Bitmap
+import android.graphics.Path
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.Display
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.util.concurrent.Executor
 import android.os.Bundle
 import android.os.PowerManager
 import android.app.KeyguardManager
@@ -40,6 +51,11 @@ class BdvAccessibilityService : AccessibilityService() {
     private var lastDeviceBlockNotice = ""
     private var overlayWindowManager: WindowManager? = null
     private var floatingStartButton: Button? = null
+    private var ocrInFlight = false
+    private var lastOcrTapTarget = ""
+    private var lastOcrTapAt = 0L
+    private val mainExecutor = Executor { command -> Handler(Looper.getMainLooper()).post(command) }
+    private val textRecognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -184,6 +200,16 @@ class BdvAccessibilityService : AccessibilityService() {
 
         collect(root)
         val joined = labels.joinToString(" ").lowercase()
+
+        // Fallback for BDV screens rendered as a canvas/WebView whose controls
+        // are absent from Android's accessibility tree. OCR stays on-device;
+        // it only looks for the two navigation labels and never taps a purchase.
+        val hasNavigationLabel = labels.any {
+            it.trim().equals("Divisas", true) || it.trim().equals("Compra", true)
+        }
+        if (!hasNavigationLabel && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            requestOcrNavigation(packageName)
+        }
         if (lastClickedTarget.isNotBlank() && labels.none { it.trim().equals(lastClickedTarget, ignoreCase = true) }) {
             lastClickedTarget = ""
         }
@@ -379,6 +405,105 @@ class BdvAccessibilityService : AccessibilityService() {
         if (notice.isNotBlank() && notice != lastNotice) {
             lastNotice = notice
             Toast.makeText(this, notice, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun requestOcrNavigation(expectedPackage: String) {
+        if (ocrInFlight || System.currentTimeMillis() - lastOcrTapAt < 900) return
+        ocrInFlight = true
+        try {
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    try {
+                        val hardwareBuffer = screenshot.hardwareBuffer
+                        val hardwareBitmap = Bitmap.wrapHardwareBuffer(hardwareBuffer, screenshot.colorSpace)
+                        val bitmap = hardwareBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+                        hardwareBitmap?.recycle()
+                        hardwareBuffer.close()
+                        if (bitmap == null) {
+                            ocrInFlight = false
+                            return
+                        }
+                        textRecognizer.process(InputImage.fromBitmap(bitmap, 0))
+                            .addOnSuccessListener(mainExecutor) { result ->
+                                try {
+                                    val blocks = result.textBlocks
+                                    val divisas = blocks.filter { it.text.trim().equals("Divisas", true) }
+                                    val compra = blocks.filter { it.text.trim().equals("Compra", true) }
+                                    if (divisas.size == 1 && compra.isEmpty() &&
+                                        lastOcrTapTarget != "Divisas") {
+                                        dispatchOcrTap(divisas.first().boundingBox, "Divisas")
+                                    } else if (compra.size == 1 &&
+                                        (divisas.isNotEmpty() || compra.isNotEmpty()) &&
+                                        lastOcrTapTarget != "Compra") {
+                                        dispatchOcrTap(compra.first().boundingBox, "Compra")
+                                    } else if (divisas.isEmpty() && compra.isEmpty()) {
+                                        lastOcrTapTarget = ""
+                                    }
+                                } finally {
+                                    bitmap.recycle()
+                                    ocrInFlight = false
+                                }
+                            }
+                            .addOnFailureListener(mainExecutor) {
+                                bitmap.recycle()
+                                ocrInFlight = false
+                                getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                                    .putString("last_service_status", "OCR local no pudo leer la pantalla BDV: ${it.message ?: "error"}")
+                                    .apply()
+                            }
+                    } catch (e: Exception) {
+                        ocrInFlight = false
+                        getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                            .putString("last_service_status", "No se pudo procesar la captura OCR: ${e.message ?: "error"}")
+                            .apply()
+                    }
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    ocrInFlight = false
+                    getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                        .putString("last_service_status", "Android bloqueó la captura de pantalla para OCR (código $errorCode).")
+                        .apply()
+                }
+            })
+        } catch (e: Exception) {
+            ocrInFlight = false
+            getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                .putString("last_service_status", "OCR no disponible: ${e.message ?: "error"}")
+                .apply()
+        }
+    }
+
+    private fun dispatchOcrTap(bounds: android.graphics.Rect?, target: String) {
+        if (bounds == null || bounds.isEmpty || !bounds.intersect(
+                0, 0, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels
+            )) return
+        val x = bounds.centerX().toFloat()
+        val y = bounds.centerY().toFloat()
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 90))
+            .build()
+        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                lastOcrTapTarget = target
+                lastOcrTapAt = System.currentTimeMillis()
+                getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                    .putString("last_service_status", "OCR identificó $target y Android aceptó el toque. Esperando cambio de pantalla.")
+                    .apply()
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                    .putString("last_service_status", "Android canceló el toque OCR sobre $target.")
+                    .apply()
+            }
+        }, mainExecutor)
+        if (!accepted) {
+            getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                .putString("last_service_status", "Android rechazó el gesto OCR sobre $target.")
+                .apply()
         }
     }
 
