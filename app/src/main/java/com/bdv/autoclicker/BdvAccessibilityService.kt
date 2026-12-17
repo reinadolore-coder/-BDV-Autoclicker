@@ -346,16 +346,19 @@ class BdvAccessibilityService : AccessibilityService() {
                         Toast.LENGTH_LONG
                     ).show()
                 } else if (options.isNotEmpty()) {
-                    // Never override an explicitly configured account matcher,
-                    // even when only one currency-compatible option is visible.
-                    pendingAccountKind = null
+                    // Keep the selector state while its options are still open.
+                    // Clearing it here would make the next event tap the selector
+                    // behind the dialog again instead of waiting for a safe match.
                     val reason = if (configuredMatch.isBlank()) {
-                        "Hay varias cuentas. Configura el identificador de la cuenta en BDV Autoclicker."
+                        "Hay varias cuentas. Configura el identificador de la cuenta en BDV Autoclicker; no se seleccionó ninguna."
                     } else {
                         "El identificador configurado no coincide con una sola cuenta visible. No se seleccionó ninguna."
                     }
                     prefs.edit().putString("last_service_status", reason).apply()
-                    Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+                    if (lastNotice != reason) {
+                        lastNotice = reason
+                        Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }
