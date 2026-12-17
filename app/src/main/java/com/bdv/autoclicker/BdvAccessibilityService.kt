@@ -33,7 +33,8 @@ class BdvAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null ||
             (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) return
+             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+             event.eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED)) return
 
         val packageName = event.packageName?.toString() ?: return
         if (!packageName.contains("bdv", ignoreCase = true) &&
@@ -328,8 +329,42 @@ class BdvAccessibilityService : AccessibilityService() {
             for (i in 0 until node.childCount) find(node.getChild(i))
         }
         find(root)
-        if (candidates.size != 1) return false
-        return candidates.values.first().performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (candidates.size == 1) {
+            return candidates.values.first().performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }
+
+        // If the label exists but its control is outside the visible viewport,
+        // scroll its nearest scrollable ancestor instead of issuing blind taps.
+        // A subsequent VIEW_SCROLLED/content event will retry the semantic click.
+        var scrollRequested = false
+        fun reveal(node: AccessibilityNodeInfo?) {
+            if (node == null || scrollRequested) return
+            val textLabel = node.text?.toString()?.trim().orEmpty()
+            val descriptionLabel = node.contentDescription?.toString()?.trim().orEmpty()
+            if (textLabel.equals(target, ignoreCase = true) ||
+                descriptionLabel.equals(target, ignoreCase = true)) {
+                var parent: AccessibilityNodeInfo? = node
+                var depth = 0
+                while (parent != null && depth < 12) {
+                    if (parent.isScrollable && parent.isEnabled && parent.isVisibleToUser) {
+                        scrollRequested = parent.performAction(
+                            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                        )
+                        if (!scrollRequested) {
+                            scrollRequested = parent.performAction(
+                                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                            )
+                        }
+                        if (scrollRequested) return
+                    }
+                    parent = parent.parent
+                    depth++
+                }
+            }
+            for (i in 0 until node.childCount) reveal(node.getChild(i))
+        }
+        reveal(root)
+        return false
     }
 
     /**
