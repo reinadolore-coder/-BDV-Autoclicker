@@ -18,6 +18,7 @@ import java.math.BigDecimal
 class BdvAccessibilityService : AccessibilityService() {
     private var lastNotice = ""
     private var lastFilledFieldKey = ""
+    private var lastNavigationKey = ""
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null ||
@@ -46,6 +47,22 @@ class BdvAccessibilityService : AccessibilityService() {
 
         collect(root)
         val joined = labels.joinToString(" ").lowercase()
+
+        // Navigate only through unambiguous, exact menu labels. Never tap
+        // account rows, amount controls, Continue, or transaction buttons.
+        val navigationTarget = when {
+            labels.any { it.trim().equals("Divisas", ignoreCase = true) } -> "Divisas"
+            labels.any { it.trim().equals("Compra", ignoreCase = true) } -> "Compra"
+            else -> null
+        }
+        if (navigationTarget != null) {
+            val navigationKey = "$packageName:${root.windowId}:$navigationTarget"
+            if (navigationKey != lastNavigationKey) {
+                val clicked = clickUniqueExactLabel(root, navigationTarget)
+                if (clicked) lastNavigationKey = navigationKey
+            }
+        }
+
         val limitMatch = Regex("""monto\s+m[aá]ximo[^0-9]{0,100}([0-9][0-9.,]*)""")
             .find(joined)
         if (limitMatch != null) {
@@ -116,6 +133,34 @@ class BdvAccessibilityService : AccessibilityService() {
     }
 
     /**
+     * Clicks a single exact navigation label, if it resolves to one unique
+     * clickable node (or clickable ancestor). Ambiguous matches are ignored.
+     */
+    private fun clickUniqueExactLabel(root: AccessibilityNodeInfo, target: String): Boolean {
+        val matches = mutableListOf<AccessibilityNodeInfo>()
+        fun find(node: AccessibilityNodeInfo?) {
+            if (node == null) return
+            val label = node.text?.toString()?.trim()
+                ?: node.contentDescription?.toString()?.trim().orEmpty()
+            if (label.equals(target, ignoreCase = true)) matches.add(node)
+            for (i in 0 until node.childCount) find(node.getChild(i))
+        }
+        find(root)
+        if (matches.size != 1) return false
+
+        var candidate: AccessibilityNodeInfo? = matches.first()
+        var depth = 0
+        while (candidate != null && depth < 6) {
+            if (candidate.isClickable && candidate.isEnabled) {
+                return candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }
+            candidate = candidate.parent
+            depth++
+        }
+        return false
+    }
+
+    /**
      * Only returns an editable numeric field when its immediate parent also
      * exposes a clear "Monto" label and contains exactly one editable child.
      * Ambiguous layouts are deliberately left untouched.
@@ -132,7 +177,7 @@ class BdvAccessibilityService : AccessibilityService() {
                 val label = child.text?.toString()?.trim()
                     ?: child.contentDescription?.toString()?.trim().orEmpty()
                 if (label.equals("monto", ignoreCase = true) ||
-                    label.matches(Regex("""monto\s*\\(usd\\)""", RegexOption.IGNORE_CASE))) {
+                    label.matches(Regex("""monto\s*\(usd\)""", RegexOption.IGNORE_CASE))) {
                     hasAmountLabel = true
                 }
             }
