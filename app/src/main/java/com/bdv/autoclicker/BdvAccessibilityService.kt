@@ -310,12 +310,15 @@ class BdvAccessibilityService : AccessibilityService() {
             val destinationSelector = listOf("Cuenta destino", "Cuenta de destino")
                 .firstOrNull { wanted -> labels.any { it.trim().trimEnd(':').equals(wanted, ignoreCase = true) } }
 
-            if (pendingAccountKind == null && originSelector != null &&
-                clickUniqueExactLabel(root, originSelector)) {
+            if (pendingAccountKind == null &&
+                !prefs.getBoolean("origin_account_selected", false) &&
+                originSelector != null && clickUniqueExactLabel(root, originSelector)) {
                 pendingAccountKind = "VES"
                 lastClickedTarget = originSelector
-            } else if (pendingAccountKind == null && destinationSelector != null &&
-                clickUniqueExactLabel(root, destinationSelector)) {
+            } else if (pendingAccountKind == null &&
+                prefs.getBoolean("origin_account_selected", false) &&
+                !prefs.getBoolean("destination_account_selected", false) &&
+                destinationSelector != null && clickUniqueExactLabel(root, destinationSelector)) {
                 pendingAccountKind = "USD"
                 lastClickedTarget = destinationSelector
             } else if (pendingAccountKind != null) {
@@ -338,7 +341,9 @@ class BdvAccessibilityService : AccessibilityService() {
                     lastClickedTarget = selectedOption
                     lastActionKey = ""
                     lastActionScreenSignature = ""
-                    prefs.edit().putString(
+                    prefs.edit()
+                        .putBoolean(if (wantedKind == "VES") "origin_account_selected" else "destination_account_selected", true)
+                        .putString(
                         "last_service_status",
                         if (wantedKind == "VES") "Cuenta origen seleccionada: coincidencia única." else "Cuenta destino seleccionada: coincidencia única."
                     ).apply()
@@ -371,7 +376,15 @@ class BdvAccessibilityService : AccessibilityService() {
         if (!unexpectedError && !mechanismClosed) {
             val hasDivisas = labels.any { it.trim().equals("Divisas", ignoreCase = true) }
             val hasCompra = labels.any { it.trim().equals("Compra", ignoreCase = true) }
+            val isPurchaseFormScreen = labels.any {
+                val label = it.trim().trimEnd(':')
+                label.equals("Cuenta a debitar", true) ||
+                    label.equals("Cuenta destino", true) ||
+                    label.equals("Destino de los fondos", true) ||
+                    label.startsWith("Monto máximo", true)
+            }
             val actionTarget = when {
+                isPurchaseFormScreen -> null
                 restartPending && hasDivisas -> "Divisas"
                 restartPending -> null
                 // Main BDV screen: Divisas is present, Compra is not yet in its menu.
