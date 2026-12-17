@@ -7,6 +7,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -113,6 +115,18 @@ class MainActivity : Activity() {
             setPadding(dp(10), dp(7), dp(10), dp(7))
             background = rounded(intArrayOf(Color.rgb(246, 249, 253), Color.rgb(246, 249, 253)), 14, Color.rgb(225, 232, 242))
         }
+        amount.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { }
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val configured = parseAmount(s?.toString().orEmpty())
+                if (configured != null && configured > 0) {
+                    getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                        .putString("target_usd", s.toString().trim())
+                        .apply()
+                }
+            }
+            override fun afterTextChanged(s: Editable?) { }
+        })
         amountCard.addView(amount, fullWidth())
         limitStatus = text("Límite BDV pendiente: abre la pantalla de compra para detectar el monto máximo visible.", 13f, muted, false).apply {
             setPadding(0, dp(4), 0, dp(2))
