@@ -25,6 +25,7 @@ class BdvAccessibilityService : AccessibilityService() {
     private var lastActionKey = ""
     private var lastActionScreenSignature = ""
     private var restartPending = false
+    private var unexpectedErrorActive = false
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null ||
@@ -79,8 +80,8 @@ class BdvAccessibilityService : AccessibilityService() {
         // but do not click through a visible error dialog. Resume automatically
         // on the next accessibility event after the message disappears.
         if (unexpectedError) {
-            if (lastNotice != "unexpected-error") {
-                lastNotice = "unexpected-error"
+            if (!unexpectedErrorActive) {
+                unexpectedErrorActive = true
                 Toast.makeText(this, "Error inesperado detectado. Intentando cerrar el aviso y continuar…", Toast.LENGTH_LONG).show()
             }
             // Dismissing a uniquely labelled Aceptar button is safe; never
@@ -90,8 +91,8 @@ class BdvAccessibilityService : AccessibilityService() {
                 lastActionKey = dismissKey
                 lastActionScreenSignature = "error inesperado"
             }
-        } else if (lastNotice == "unexpected-error") {
-            lastNotice = ""
+        } else if (unexpectedErrorActive) {
+            unexpectedErrorActive = false
             if (lastActionKey.endsWith(":ErrorAceptar")) {
                 lastActionKey = ""
                 lastActionScreenSignature = ""
