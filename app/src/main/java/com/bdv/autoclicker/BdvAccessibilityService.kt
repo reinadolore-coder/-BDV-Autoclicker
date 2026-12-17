@@ -415,12 +415,14 @@ class BdvAccessibilityService : AccessibilityService() {
                 isPurchaseFormScreen -> null
                 restartPending && hasDivisas -> "Divisas"
                 restartPending -> null
-                // Main BDV screen: Divisas is present, Compra is not yet in its menu.
-                hasDivisas && !hasCompra && lastClickedTarget != "Divisas" -> "Divisas"
-                // Divisas menu: both labels are present; tap the Compra option.
-                hasDivisas && hasCompra -> "Compra"
-                // Some BDV layouts omit the Divisas heading from the accessibility tree.
-                hasCompra -> "Compra"
+                // Always open Divisas first, even if the accessibility tree already
+                // exposes the word Compra elsewhere on the page. Only after the
+                // Divisas tap has been dispatched may Compra be selected.
+                hasDivisas && !lastClickedTarget.equals("Divisas", ignoreCase = true) -> "Divisas"
+                // The Divisas menu is now open: select Compra on the next event.
+                lastClickedTarget.equals("Divisas", ignoreCase = true) && hasCompra -> "Compra"
+                // Fallback only when BDV omits the Divisas label entirely.
+                !hasDivisas && hasCompra -> "Compra"
                 // Never auto-press a generic Continue control: on an unknown
                 // BDV layout it could advance into a financial authorization.
                 else -> null
@@ -639,13 +641,14 @@ class BdvAccessibilityService : AccessibilityService() {
                                     if (allowNavigationTaps && !ocrShowsPurchaseForm) {
                                         val divisas = lines.filter { it.text.trim().equals("Divisas", true) }
                                         val compra = lines.filter { it.text.trim().equals("Compra", true) }
-                                        if (divisas.size == 1 && compra.isEmpty() &&
+                                        if (divisas.size == 1 &&
                                             !lastClickedTarget.equals("Divisas", ignoreCase = true)) {
+                                            // Divisas always comes first, even when OCR also sees Compra.
                                             dispatchOcrTap(divisas.first().boundingBox, "Divisas", bitmap.width, bitmap.height)
                                         } else if (compra.size == 1 &&
-                                            (divisas.isNotEmpty() || lastClickedTarget.equals("Divisas", ignoreCase = true)) &&
+                                            lastClickedTarget.equals("Divisas", ignoreCase = true) &&
                                             !lastClickedTarget.equals("Compra", ignoreCase = true)) {
-                                            dispatchOcrTap(compra.first().boundingBox, "Compra", bitmap.width, bitmap.height)
+                                            // Only select Compra after the Divisas tap has been sent.
                                         } else if (divisas.isEmpty() && compra.isEmpty()) {
                                             lastOcrTapTarget = ""
                                         }
