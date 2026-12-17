@@ -2,6 +2,8 @@ package com.bdv.autoclicker
 
 import android.accessibilityservice.AccessibilityService
 import android.os.Bundle
+import android.os.PowerManager
+import android.app.KeyguardManager
 import android.text.InputType
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -29,12 +31,16 @@ class BdvAccessibilityService : AccessibilityService() {
     private var lastClickedTarget = ""
     // Desired currency is inferred from the BDV field label, never from a hardcoded account number.
     private var pendingAccountKind: String? = null
+    private var lastDeviceBlockNotice = ""
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null ||
             (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
              event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
-             event.eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED)) return
+             event.eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED &&
+             event.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED &&
+             event.eventType != AccessibilityEvent.TYPE_VIEW_FOCUSED &&
+             event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED)) return
 
         val packageName = event.packageName?.toString() ?: return
         if (!packageName.contains("bdv", ignoreCase = true) &&
@@ -42,10 +48,34 @@ class BdvAccessibilityService : AccessibilityService() {
 
         // The service only acts after the user explicitly presses START.
         // Opening BDV manually does not silently arm the automation.
-        if (!getSharedPreferences("bdv_state", MODE_PRIVATE)
-                .getBoolean("automation_active", false)) return
+        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        if (!prefs.getBoolean("automation_active", false)) return
 
-        val root = rootInActiveWindow ?: return
+        // Accessibility clicks cannot work reliably while Android is locked or
+        // the display is off. Pause safely and tell the user what to correct.
+        val power = getSystemService(POWER_SERVICE) as PowerManager
+        val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+        val deviceBlock = when {
+            !power.isInteractive -> "Pantalla apagada: enciende y desbloquea el teléfono para que el bot pueda tocar BDV."
+            keyguard.isKeyguardLocked -> "Android está bloqueado: desbloquea el teléfono; el bot no puede saltarse el bloqueo."
+            else -> ""
+        }
+        if (deviceBlock.isNotBlank()) {
+            prefs.edit().putString("last_service_status", deviceBlock).apply()
+            if (deviceBlock != lastDeviceBlockNotice) {
+                lastDeviceBlockNotice = deviceBlock
+                Toast.makeText(this, deviceBlock, Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        lastDeviceBlockNotice = ""
+
+        val root = rootInActiveWindow
+        if (root == null) {
+            prefs.edit().putString("last_service_status", "BDV emitió un evento, pero Android no entregó la ventana accesible.").apply()
+            return
+        }
+        prefs.edit().putString("last_service_status", "Ventana BDV detectada; analizando controles visibles.").apply()
         val labels = mutableListOf<String>()
 
         fun collect(node: AccessibilityNodeInfo?) {
@@ -311,6 +341,14 @@ class BdvAccessibilityService : AccessibilityService() {
             val descriptionLabel = node.contentDescription?.toString()?.trim().orEmpty()
             if (textLabel.equals(target, ignoreCase = true) ||
                 descriptionLabel.equals(target, ignoreCase = true)) {
+                if (!node.isVisibleToUser) {
+                    // Ask Android to reveal the semantic target before attempting
+                    // any click. Never substitute guessed screen coordinates.
+                    if (android.os.Build.VERSION.SDK_INT >= 23 &&
+                        node.performAction(AccessibilityNodeInfo.ACTION_SHOW_ON_SCREEN)) {
+                        return
+                    }
+                }
                 var candidate: AccessibilityNodeInfo? = node
                 var depth = 0
                 while (candidate != null && depth < 7) {
@@ -330,7 +368,16 @@ class BdvAccessibilityService : AccessibilityService() {
         }
         find(root)
         if (candidates.size == 1) {
-            return candidates.values.first().performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            val clicked = candidates.values.first().performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                .putString("last_service_status", if (clicked) "Clic de accesibilidad ejecutado: $target." else "Android rechazó el clic de accesibilidad: $target.")
+                .apply()
+            return clicked
+        }
+        if (candidates.size > 1) {
+            getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                .putString("last_service_status", "Hay varios controles accesibles llamados $target; no se pulsa para evitar un clic equivocado.")
+                .apply()
         }
 
         // If the label exists but its control is outside the visible viewport,
