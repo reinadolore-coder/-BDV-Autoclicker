@@ -244,7 +244,7 @@ class BdvAccessibilityService : AccessibilityService() {
             !joined.contains("monto máximo")
         if ((noNavigationLabels || menuMayBeCanvasOnly || amountScreenNeedsOcr) &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            requestOcrNavigation(packageName)
+            requestOcrNavigation(packageName, allowNavigationTaps = !amountScreenNeedsOcr)
         }
         // Keep a successful tap latched while its label remains on the same
         // screen. A timeout alone is not proof that BDV navigated; clearing it
@@ -517,7 +517,7 @@ class BdvAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun requestOcrNavigation(expectedPackage: String) {
+    private fun requestOcrNavigation(expectedPackage: String, allowNavigationTaps: Boolean = true) {
         if (ocrInFlight || System.currentTimeMillis() - lastOcrTapAt < 900) return
         ocrInFlight = true
         try {
@@ -581,19 +581,19 @@ class BdvAccessibilityService : AccessibilityService() {
                                             }
                                         }
                                     }
-                                    val divisas = lines.filter { it.text.trim().equals("Divisas", true) }
-                                    val compra = lines.filter { it.text.trim().equals("Compra", true) }
-                                    if (divisas.size == 1 && compra.isEmpty() &&
-                                        !lastClickedTarget.equals("Divisas", ignoreCase = true)) {
-                                        dispatchOcrTap(divisas.first().boundingBox, "Divisas", bitmap.width, bitmap.height)
-                                    } else if (compra.size == 1 &&
-                                        (divisas.isNotEmpty() || lastClickedTarget.equals("Divisas", ignoreCase = true)) &&
-                                        !lastClickedTarget.equals("Compra", ignoreCase = true)) {
-                                        // Some BDV menu variants show only the Compra
-                                        // option after Divisas has already been opened.
-                                        dispatchOcrTap(compra.first().boundingBox, "Compra", bitmap.width, bitmap.height)
-                                    } else if (divisas.isEmpty() && compra.isEmpty()) {
-                                        lastOcrTapTarget = ""
+                                    if (allowNavigationTaps) {
+                                        val divisas = lines.filter { it.text.trim().equals("Divisas", true) }
+                                        val compra = lines.filter { it.text.trim().equals("Compra", true) }
+                                        if (divisas.size == 1 && compra.isEmpty() &&
+                                            !lastClickedTarget.equals("Divisas", ignoreCase = true)) {
+                                            dispatchOcrTap(divisas.first().boundingBox, "Divisas", bitmap.width, bitmap.height)
+                                        } else if (compra.size == 1 &&
+                                            (divisas.isNotEmpty() || lastClickedTarget.equals("Divisas", ignoreCase = true)) &&
+                                            !lastClickedTarget.equals("Compra", ignoreCase = true)) {
+                                            dispatchOcrTap(compra.first().boundingBox, "Compra", bitmap.width, bitmap.height)
+                                        } else if (divisas.isEmpty() && compra.isEmpty()) {
+                                            lastOcrTapTarget = ""
+                                        }
                                     }
                                 } finally {
                                     bitmap.recycle()
