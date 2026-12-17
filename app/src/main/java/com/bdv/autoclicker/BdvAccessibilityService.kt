@@ -516,8 +516,9 @@ class BdvAccessibilityService : AccessibilityService() {
             val numericField = inputClass == InputType.TYPE_CLASS_NUMBER ||
                 inputClass == InputType.TYPE_CLASS_PHONE
             val fieldKey = "${packageName}:${amountField.windowId}:${amountField.viewIdResourceName ?: "monto"}:${targetText}"
-            if (numericField && !amountField.isPassword &&
-                (fieldKey != lastFilledFieldKey || retryPending)) {
+            // Keep retrying Continue while the amount form remains visible.
+            // A failed/disabled click must not be latched just because setText worked.
+            if (numericField && !amountField.isPassword) {
                 val args = Bundle().apply {
                     putCharSequence(
                         AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
