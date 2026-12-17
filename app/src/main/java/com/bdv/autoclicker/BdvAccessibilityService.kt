@@ -306,9 +306,9 @@ class BdvAccessibilityService : AccessibilityService() {
         // whose account type clearly matches. No account number is hardcoded.
         if (!unexpectedError && !mechanismClosed) {
             val originSelector = listOf("Cuenta a debitar", "Cuenta de origen", "Cuenta origen")
-                .firstOrNull { wanted -> labels.any { it.trim().equals(wanted, ignoreCase = true) } }
+                .firstOrNull { wanted -> labels.any { it.trim().trimEnd(':').equals(wanted, ignoreCase = true) } }
             val destinationSelector = listOf("Cuenta destino", "Cuenta de destino")
-                .firstOrNull { wanted -> labels.any { it.trim().equals(wanted, ignoreCase = true) } }
+                .firstOrNull { wanted -> labels.any { it.trim().trimEnd(':').equals(wanted, ignoreCase = true) } }
 
             if (pendingAccountKind == null && originSelector != null &&
                 clickUniqueExactLabel(root, originSelector)) {
@@ -448,7 +448,7 @@ class BdvAccessibilityService : AccessibilityService() {
         }
 
         val amountField = findUniquelyLabelledAmountField(root)
-        val amountLabelVisible = labels.any { it.trim().equals("monto", true) } ||
+        val amountLabelVisible = labels.any { it.trim().trimEnd(':').equals("monto", true) } ||
             labels.any { it.trim().matches(Regex("""monto\s*\(usd\)""", RegexOption.IGNORE_CASE)) }
         if (!amountLabelVisible) lastFilledFieldKey = ""
 
@@ -462,8 +462,8 @@ class BdvAccessibilityService : AccessibilityService() {
             !probeSubmitted -> 500.0
             else -> null
         }
-        val hasPurchaseAccounts = labels.any { it.trim().equals("Cuenta a debitar", true) } &&
-            labels.any { it.trim().equals("Cuenta destino", true) }
+        val hasPurchaseAccounts = labels.any { it.trim().trimEnd(':').equals("Cuenta a debitar", true) } &&
+            labels.any { it.trim().trimEnd(':').equals("Cuenta destino", true) }
         val hasContinue = labels.any { it.trim().equals("Continuar", true) }
         if (hasPurchaseAccounts && hasContinue && amountField != null && targetForThisForm != null) {
             val targetText = BigDecimal.valueOf(targetForThisForm)
@@ -727,8 +727,8 @@ class BdvAccessibilityService : AccessibilityService() {
         val candidates = linkedMapOf<String, AccessibilityNodeInfo>()
         fun find(node: AccessibilityNodeInfo?) {
             if (node == null) return
-            val textLabel = node.text?.toString()?.trim().orEmpty()
-            val descriptionLabel = node.contentDescription?.toString()?.trim().orEmpty()
+            val textLabel = node.text?.toString()?.trim()?.trimEnd(':').orEmpty()
+            val descriptionLabel = node.contentDescription?.toString()?.trim()?.trimEnd(':').orEmpty()
             if (textLabel.equals(target, ignoreCase = true) ||
                 descriptionLabel.equals(target, ignoreCase = true)) {
                 var candidate: AccessibilityNodeInfo? = node
@@ -768,8 +768,8 @@ class BdvAccessibilityService : AccessibilityService() {
         var scrollRequested = false
         fun reveal(node: AccessibilityNodeInfo?) {
             if (node == null || scrollRequested) return
-            val textLabel = node.text?.toString()?.trim().orEmpty()
-            val descriptionLabel = node.contentDescription?.toString()?.trim().orEmpty()
+            val textLabel = node.text?.toString()?.trim()?.trimEnd(':').orEmpty()
+            val descriptionLabel = node.contentDescription?.toString()?.trim()?.trimEnd(':').orEmpty()
             if (textLabel.equals(target, ignoreCase = true) ||
                 descriptionLabel.equals(target, ignoreCase = true)) {
                 var parent: AccessibilityNodeInfo? = node
@@ -810,8 +810,8 @@ class BdvAccessibilityService : AccessibilityService() {
             if (child.isEditable) {
                 editableChildren.add(child)
             } else {
-                val label = child.text?.toString()?.trim().orEmpty()
-                    .ifBlank { child.contentDescription?.toString()?.trim().orEmpty() }
+                val label = child.text?.toString()?.trim()?.trimEnd(':').orEmpty()
+                    .ifBlank { child.contentDescription?.toString()?.trim()?.trimEnd(':').orEmpty() }
                 if (label.equals("monto", ignoreCase = true) ||
                     label.matches(Regex("""monto\s*\(usd\)""", RegexOption.IGNORE_CASE))) {
                     hasAmountLabel = true
