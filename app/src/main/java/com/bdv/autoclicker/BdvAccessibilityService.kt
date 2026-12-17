@@ -37,6 +37,11 @@ class BdvAccessibilityService : AccessibilityService() {
         if (!packageName.contains("bdv", ignoreCase = true) &&
             !packageName.contains("venezuela", ignoreCase = true)) return
 
+        // The service only acts after the user explicitly presses START.
+        // Opening BDV manually does not silently arm the automation.
+        if (!getSharedPreferences("bdv_state", MODE_PRIVATE)
+                .getBoolean("automation_active", false)) return
+
         val root = rootInActiveWindow ?: return
         val labels = mutableListOf<String>()
 
