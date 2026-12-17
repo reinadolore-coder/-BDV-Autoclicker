@@ -119,10 +119,13 @@ class MainActivity : Activity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { }
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 val configured = parseAmount(s?.toString().orEmpty())
+                val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
                 if (configured != null && configured > 0) {
-                    getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
-                        .putString("target_usd", s.toString().trim())
-                        .apply()
+                    prefs.edit().putString("target_usd", s.toString().trim()).apply()
+                } else {
+                    // Never leave an old amount armed after the user clears or
+                    // temporarily invalidates the target field.
+                    prefs.edit().remove("target_usd").apply()
                 }
             }
             override fun afterTextChanged(s: Editable?) { }
@@ -212,12 +215,12 @@ class MainActivity : Activity() {
         content.addView(space(5))
         content.addView(actionButton("START  ·  ABRIR BANCO DE VENEZUELA", cyan) {
             val configuredUsd = parseAmount(amount.text.toString())
-            if (configuredUsd != null && configuredUsd > 0) {
-                getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
-                    .putString("target_usd", amount.text.toString().trim())
-                    .apply()
-            }
             val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+            if (configuredUsd != null && configuredUsd > 0) {
+                prefs.edit().putString("target_usd", amount.text.toString().trim()).apply()
+            } else {
+                prefs.edit().remove("target_usd").apply()
+            }
             if (!isObserverEnabled()) {
                 prefs.edit().putBoolean("start_pending_accessibility", true)
                     .putBoolean("automation_active", false).apply()
