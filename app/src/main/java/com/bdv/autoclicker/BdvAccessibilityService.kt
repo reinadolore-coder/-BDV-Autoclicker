@@ -146,9 +146,12 @@ class BdvAccessibilityService : AccessibilityService() {
         val matches = mutableListOf<AccessibilityNodeInfo>()
         fun find(node: AccessibilityNodeInfo?) {
             if (node == null) return
-            val label = node.text?.toString()?.trim()
-                ?: node.contentDescription?.toString()?.trim().orEmpty()
-            if (label.equals(target, ignoreCase = true)) matches.add(node)
+            val textLabel = node.text?.toString()?.trim().orEmpty()
+            val descriptionLabel = node.contentDescription?.toString()?.trim().orEmpty()
+            if (textLabel.equals(target, ignoreCase = true) ||
+                descriptionLabel.equals(target, ignoreCase = true)) {
+                matches.add(node)
+            }
             for (i in 0 until node.childCount) find(node.getChild(i))
         }
         find(root)
