@@ -472,6 +472,18 @@ class BdvAccessibilityService : AccessibilityService() {
                             .addOnSuccessListener(mainExecutor) { result ->
                                 try {
                                     // Match individual lines: one text block can contain multiple menu labels.
+                                    val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+                                    val activePackage = rootInActiveWindow?.packageName?.toString()
+                                    // OCR is asynchronous. Never dispatch a delayed tap if the
+                                    // user paused the bot or left the configured BDV app meanwhile.
+                                    if (!prefs.getBoolean("automation_active", false) ||
+                                        !activePackage.equals(expectedPackage, ignoreCase = true)) {
+                                        prefs.edit().putString(
+                                            "last_service_status",
+                                            "Toque OCR cancelado: BDV ya no está al frente o el bot está pausado."
+                                        ).apply()
+                                        return@addOnSuccessListener
+                                    }
                                     val lines = result.textBlocks.flatMap { it.lines }
                                     val divisas = lines.filter { it.text.trim().equals("Divisas", true) }
                                     val compra = lines.filter { it.text.trim().equals("Compra", true) }
