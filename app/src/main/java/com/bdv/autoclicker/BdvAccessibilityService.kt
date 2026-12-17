@@ -509,7 +509,7 @@ class BdvAccessibilityService : AccessibilityService() {
         // Account selection and amount entry can be separate BDV screens.
         // Require a uniquely labelled numeric amount field plus exact Continue.
         val hasContinue = labels.any { it.trim().trimEnd(':').equals("Continuar", true) }
-        if (hasPurchaseAccounts && hasContinue && amountField != null && targetForThisForm != null) {
+        if (amountLabelVisible && hasContinue && amountField != null && targetForThisForm != null) {
             val targetText = BigDecimal.valueOf(targetForThisForm)
                 .stripTrailingZeros().toPlainString()
             val inputClass = amountField.inputType and InputType.TYPE_MASK_CLASS
@@ -526,8 +526,7 @@ class BdvAccessibilityService : AccessibilityService() {
                 }
                 if (amountField.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
                     lastFilledFieldKey = fieldKey
-                    // Continue is safe only on the first purchase form, which has
-                    // both account selectors and the uniquely labelled amount field.
+                    // Continue is used only when the unique, labelled amount field is visible.
                     if (clickUniqueExactLabel(root, "Continuar")) {
                         if (retryPending) {
                             flowPrefs.edit().putBoolean("limit_retry_pending", false)
