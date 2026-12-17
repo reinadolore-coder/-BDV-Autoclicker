@@ -275,10 +275,12 @@ class BdvAccessibilityService : AccessibilityService() {
             val actionTarget = when {
                 restartPending && hasDivisas -> "Divisas"
                 restartPending -> null
-                // If Compra is visible, the Divisas menu is already open:
-                // select Compra directly instead of clicking the menu heading again.
+                // Main BDV screen: Divisas is present, Compra is not yet in its menu.
+                hasDivisas && !hasCompra && lastClickedTarget != "Divisas" -> "Divisas"
+                // Divisas menu: both labels are present; tap the Compra option.
+                hasDivisas && hasCompra -> "Compra"
+                // Some BDV layouts omit the Divisas heading from the accessibility tree.
                 hasCompra -> "Compra"
-                hasDivisas && lastClickedTarget != "Divisas" -> "Divisas"
                 labels.any { it.trim().equals("Continuar", ignoreCase = true) } -> "Continuar"
                 else -> null
             }
