@@ -26,6 +26,7 @@ class BdvAccessibilityService : AccessibilityService() {
     private var lastActionScreenSignature = ""
     private var restartPending = false
     private var unexpectedErrorActive = false
+    private var lastClickedTarget = ""
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null ||
@@ -54,6 +55,9 @@ class BdvAccessibilityService : AccessibilityService() {
 
         collect(root)
         val joined = labels.joinToString(" ").lowercase()
+        if (lastClickedTarget.isNotBlank() && labels.none { it.trim().equals(lastClickedTarget, ignoreCase = true) }) {
+            lastClickedTarget = ""
+        }
         val mechanismClosed = joined.contains("mecanismo cerrado")
         val unexpectedError = joined.contains("error inesperado")
 
@@ -64,6 +68,7 @@ class BdvAccessibilityService : AccessibilityService() {
             lastActionKey = ""
             lastActionScreenSignature = ""
             lastFilledFieldKey = ""
+            lastClickedTarget = ""
             Toast.makeText(this, "Mecanismo cerrado. Reiniciando el recorrido desde Divisas cuando BDV lo permita.", Toast.LENGTH_LONG).show()
         }
         if (mechanismClosed) {
@@ -80,6 +85,7 @@ class BdvAccessibilityService : AccessibilityService() {
         // but do not click through a visible error dialog. Resume automatically
         // on the next accessibility event after the message disappears.
         if (unexpectedError) {
+            lastClickedTarget = ""
             if (!unexpectedErrorActive) {
                 unexpectedErrorActive = true
                 Toast.makeText(this, "Error inesperado detectado. Intentando cerrar el aviso y continuar…", Toast.LENGTH_LONG).show()
@@ -120,11 +126,13 @@ class BdvAccessibilityService : AccessibilityService() {
                     .distinct()
                     .sorted()
                     .joinToString("|")
-                if (actionKey != lastActionKey || screenSignature != lastActionScreenSignature) {
+                if (actionTarget != lastClickedTarget &&
+                    (actionKey != lastActionKey || screenSignature != lastActionScreenSignature)) {
                     val clicked = clickUniqueExactLabel(root, actionTarget)
                     if (clicked) {
                         lastActionKey = actionKey
                         lastActionScreenSignature = screenSignature
+                        lastClickedTarget = actionTarget
                         if (restartPending && actionTarget == "Divisas") {
                             restartPending = false
                         }
