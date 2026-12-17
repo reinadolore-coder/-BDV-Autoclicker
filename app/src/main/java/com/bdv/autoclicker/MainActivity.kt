@@ -103,9 +103,9 @@ class MainActivity : Activity() {
 
         content.addView(space(5))
         val amountCard = card()
-        amountCard.addView(sectionTitle("MONTO AUTOMÁTICO BDV", "El bot leerá el máximo que muestre el formulario en cada apertura."))
+        amountCard.addView(sectionTitle("MONTO AUTOMÁTICO BDV", "Primero consulta con 500 USD; luego regresa y coloca exactamente el máximo que informe BDV."))
         amount = EditText(this).apply {
-            hint = "Lo determina el máximo visible en BDV"
+            hint = "El bot determina el monto según el máximo de BDV"
             inputType = 8194
             textSize = 18f
             setTextColor(ink)
@@ -321,6 +321,10 @@ class MainActivity : Activity() {
         getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
             .remove("limit_text")
             .remove("limit_usd")
+            .putBoolean("probe_submitted", false)
+            .putBoolean("limit_retry_pending", false)
+            .putBoolean("limit_back_sent", false)
+            .putBoolean("final_amount_submitted", false)
             .apply()
         detectedLimitUsd = null
         readDetectedLimit()
