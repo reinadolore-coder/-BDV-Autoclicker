@@ -280,7 +280,10 @@ class BdvAccessibilityService : AccessibilityService() {
                 lastClickedTarget = destinationSelector
             } else if (pendingAccountKind != null) {
                 val wantedKind = pendingAccountKind!!
-                val options = collectAccountOptionLabels(root, wantedKind)
+                // Match the configured account by its visible final four digits.
+                // Currency alone is insufficient when several accounts exist.
+                val accountSuffix = if (wantedKind == "VES") "0097" else "1605"
+                val options = collectAccountOptionLabels(root, wantedKind, accountSuffix)
                 if (options.size == 1 && clickUniqueExactLabel(root, options.first())) {
                     pendingAccountKind = null
                     lastClickedTarget = options.first()
@@ -292,9 +295,16 @@ class BdvAccessibilityService : AccessibilityService() {
                         Toast.LENGTH_LONG
                     ).show()
                 } else if (options.size > 1) {
-                    // Several accounts share the same currency/type: do not guess.
-                    pendingAccountKind = null
-                    Toast.makeText(this, "Hay varias cuentas del mismo tipo. Selección automática detenida para evitar elegir una incorrecta.", Toast.LENGTH_LONG).show()
+                    // Duplicate visible entries for the same suffix are ambiguous.
+                    getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                        .putString("last_service_status", "Hay varias opciones visibles para la cuenta terminada en $accountSuffix; no se seleccionó ninguna.")
+                        .apply()
+                } else {
+                    // Keep waiting for the exact account option; never substitute
+                    // another account merely because its currency matches.
+                    getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                        .putString("last_service_status", "Esperando la cuenta BDV terminada en $accountSuffix.")
+                        .apply()
                 }
             }
         }
@@ -531,7 +541,11 @@ class BdvAccessibilityService : AccessibilityService() {
      * We intentionally require a clear account-type phrase and exactly one
      * distinct label before any click is attempted.
      */
-    private fun collectAccountOptionLabels(root: AccessibilityNodeInfo, kind: String): List<String> {
+    private fun collectAccountOptionLabels(
+        root: AccessibilityNodeInfo,
+        kind: String,
+        requiredSuffix: String
+    ): List<String> {
         val found = linkedSetOf<String>()
         fun walk(node: AccessibilityNodeInfo?) {
             if (node == null) return
@@ -555,7 +569,9 @@ class BdvAccessibilityService : AccessibilityService() {
                     } else {
                         !lower.contains("bolívar") && !lower.contains("bolivar") && !lower.contains("bs.")
                     }
-                    if (isAccount && matchesCurrency && excludesOtherCurrency) found.add(label)
+                    val visibleDigits = label.filter { it.isDigit() }
+                    if (isAccount && matchesCurrency && excludesOtherCurrency &&
+                        visibleDigits.endsWith(requiredSuffix)) found.add(label)
                 }
             }
             for (i in 0 until node.childCount) walk(node.getChild(i))
