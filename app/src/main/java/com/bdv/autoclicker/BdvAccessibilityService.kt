@@ -83,6 +83,27 @@ class BdvAccessibilityService : AccessibilityService() {
                 val activate = !prefs.getBoolean("automation_active", false)
                 prefs.edit().putBoolean("automation_active", activate).apply()
                 text = if (activate) "PAUSAR BOT" else "START"
+                if (activate) {
+                    // Inspect the current BDV window now; do not wait for a new event.
+                    mainHandler.post {
+                        val activePackage = rootInActiveWindow?.packageName?.toString()
+                        if (!activePackage.isNullOrBlank()) {
+                            val initialEvent = AccessibilityEvent.obtain(
+                                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+                            )
+                            initialEvent.packageName = activePackage
+                            try {
+                                onAccessibilityEvent(initialEvent)
+                            } finally {
+                                initialEvent.recycle()
+                            }
+                        } else {
+                            getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                                .putString("last_service_status", "START activado; esperando una ventana accesible de BDV.")
+                                .apply()
+                        }
+                    }
+                }
                 Toast.makeText(
                     this@BdvAccessibilityService,
                     if (activate) "Bot activado. Esperando controles de BDV." else "Bot pausado.",
