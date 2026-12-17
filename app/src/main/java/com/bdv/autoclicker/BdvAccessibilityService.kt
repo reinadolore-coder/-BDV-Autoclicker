@@ -55,6 +55,7 @@ class BdvAccessibilityService : AccessibilityService() {
     private var lastOcrTapTarget = ""
     private var lastOcrTapAt = 0L
     private var lastNavigationClickAt = 0L
+    private var lastSessionToken = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainExecutor = Executor { command -> mainHandler.post(command) }
     private val textRecognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
@@ -81,6 +82,21 @@ class BdvAccessibilityService : AccessibilityService() {
             elevation = dp(8).toFloat()
             setOnClickListener {
                 val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        val sessionToken = prefs.getLong("session_token", 0L)
+        if (sessionToken != lastSessionToken) {
+            lastSessionToken = sessionToken
+            pendingAccountKind = null
+            lastFilledFieldKey = ""
+            lastActionKey = ""
+            lastActionScreenSignature = ""
+            lastClickedTarget = ""
+            lastOcrTapTarget = ""
+            lastOcrTapAt = 0L
+            lastNavigationClickAt = 0L
+            restartPending = false
+            unexpectedErrorActive = false
+            lastNotice = ""
+        }
                 val activate = !prefs.getBoolean("automation_active", false)
                 prefs.edit().putBoolean("automation_active", activate).apply()
                 text = if (activate) "PAUSAR BOT" else "START"
@@ -381,6 +397,8 @@ class BdvAccessibilityService : AccessibilityService() {
                 label.equals("Cuenta a debitar", true) ||
                     label.equals("Cuenta destino", true) ||
                     label.equals("Destino de los fondos", true) ||
+                    label.equals("Monto", true) ||
+                    label.matches(Regex("""monto\s*\(usd\)""", RegexOption.IGNORE_CASE)) ||
                     label.startsWith("Monto máximo", true)
             }
             val actionTarget = when {
@@ -447,14 +465,17 @@ class BdvAccessibilityService : AccessibilityService() {
                 // BDV maximum, and submit that form again. Never approve the final purchase.
                 if (!flowPrefs.getBoolean("final_amount_submitted", false) &&
                     !flowPrefs.getBoolean("limit_back_sent", false)) {
-                    flowPrefs.edit().putBoolean("limit_retry_pending", true)
-                        .putBoolean("limit_back_sent", true).apply()
-                    lastFilledFieldKey = ""
-                    prefs.edit().putString(
-                        "last_service_status",
-                        "Máximo BDV detectado: $raw USD. Volviendo al formulario de Compra para colocar el monto exacto."
-                    ).apply()
-                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    val returned = performGlobalAction(GLOBAL_ACTION_BACK)
+                    if (returned) {
+                        flowPrefs.edit().putBoolean("limit_retry_pending", true)
+                            .putBoolean("limit_back_sent", true).apply()
+                        lastFilledFieldKey = ""
+                        prefs.edit().putString("last_service_status",
+                            "Máximo BDV detectado: $raw USD. Regresando al formulario de Compra.").apply()
+                    } else {
+                        prefs.edit().putString("last_service_status",
+                            "Máximo BDV detectado: $raw USD, pero Android rechazó Atrás; se reintentará.").apply()
+                    }
                     return
                 }
             }
@@ -475,9 +496,9 @@ class BdvAccessibilityService : AccessibilityService() {
             !probeSubmitted -> 500.0
             else -> null
         }
-        val hasPurchaseAccounts = labels.any { it.trim().trimEnd(':').equals("Cuenta a debitar", true) } &&
-            labels.any { it.trim().trimEnd(':').equals("Cuenta destino", true) }
-        val hasContinue = labels.any { it.trim().equals("Continuar", true) }
+        // Account selection and amount entry can be separate BDV screens.
+        // Require a uniquely labelled numeric amount field plus exact Continue.
+        val hasContinue = labels.any { it.trim().trimEnd(':').equals("Continuar", true) }
         if (hasPurchaseAccounts && hasContinue && amountField != null && targetForThisForm != null) {
             val targetText = BigDecimal.valueOf(targetForThisForm)
                 .stripTrailingZeros().toPlainString()
@@ -582,14 +603,16 @@ class BdvAccessibilityService : AccessibilityService() {
                                                 .putString("limit_usd", maximum.toString()).apply()
                                             if (!state.getBoolean("final_amount_submitted", false) &&
                                                 !state.getBoolean("limit_back_sent", false)) {
-                                                state.edit().putBoolean("limit_retry_pending", true)
-                                                    .putBoolean("limit_back_sent", true).apply()
-                                                lastFilledFieldKey = ""
-                                                state.edit().putString(
-                                                    "last_service_status",
-                                                    "OCR detectó máximo BDV: $raw USD. Regresando a Compra para colocar ese monto exacto."
-                                                ).apply()
-                                                performGlobalAction(GLOBAL_ACTION_BACK)
+                                                    val returned = performGlobalAction(GLOBAL_ACTION_BACK)
+                                                    if (returned) {
+                                                        state.edit().putBoolean("limit_retry_pending", true)
+                                                            .putBoolean("limit_back_sent", true)
+                                                            .putString("last_service_status", "OCR detectó máximo BDV: $raw USD. Regresando a Compra.").apply()
+                                                        lastFilledFieldKey = ""
+                                                    } else {
+                                                        state.edit().putString("last_service_status", "OCR detectó máximo BDV: $raw USD, pero Android rechazó Atrás; se reintentará.").apply()
+                                                    }
+                                                    return@addOnSuccessListener
                                                 return@addOnSuccessListener
                                             }
                                         }
