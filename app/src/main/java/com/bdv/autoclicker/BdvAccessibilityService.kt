@@ -275,10 +275,10 @@ class BdvAccessibilityService : AccessibilityService() {
             val actionTarget = when {
                 restartPending && hasDivisas -> "Divisas"
                 restartPending -> null
-                // Always enter Divisas first. If BDV keeps the Divisas label
-                // visible on the next screen, advance to Compra after that click.
+                // If Compra is visible, the Divisas menu is already open:
+                // select Compra directly instead of clicking the menu heading again.
+                hasCompra -> "Compra"
                 hasDivisas && lastClickedTarget != "Divisas" -> "Divisas"
-                hasCompra && (lastClickedTarget == "Divisas" || !hasDivisas) -> "Compra"
                 labels.any { it.trim().equals("Continuar", ignoreCase = true) } -> "Continuar"
                 else -> null
             }
