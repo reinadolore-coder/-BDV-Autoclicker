@@ -53,8 +53,8 @@ class BdvAccessibilityService : AccessibilityService() {
         // Navigate only through unambiguous, exact menu labels. Never tap
         // account rows, amount controls, Continue, or transaction buttons.
         val navigationTarget = when {
-            labels.any { it.trim().equals("Divisas", ignoreCase = true) } -> "Divisas"
             labels.any { it.trim().equals("Compra", ignoreCase = true) } -> "Compra"
+            labels.any { it.trim().equals("Divisas", ignoreCase = true) } -> "Divisas"
             else -> null
         }
         if (navigationTarget != null) {
@@ -184,8 +184,8 @@ class BdvAccessibilityService : AccessibilityService() {
             if (child.isEditable) {
                 editableChildren.add(child)
             } else {
-                val label = child.text?.toString()?.trim()
-                    ?: child.contentDescription?.toString()?.trim().orEmpty()
+                val label = child.text?.toString()?.trim().orEmpty()
+                    .ifBlank { child.contentDescription?.toString()?.trim().orEmpty() }
                 if (label.equals("monto", ignoreCase = true) ||
                     label.matches(Regex("""monto\s*\(usd\)""", RegexOption.IGNORE_CASE))) {
                     hasAmountLabel = true
