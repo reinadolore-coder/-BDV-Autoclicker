@@ -54,7 +54,8 @@ class BdvAccessibilityService : AccessibilityService() {
     private var ocrInFlight = false
     private var lastOcrTapTarget = ""
     private var lastOcrTapAt = 0L
-    private val mainExecutor = Executor { command -> Handler(Looper.getMainLooper()).post(command) }
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainExecutor = Executor { command -> mainHandler.post(command) }
     private val textRecognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 
     override fun onServiceConnected() {
@@ -437,11 +438,11 @@ class BdvAccessibilityService : AccessibilityService() {
                                     val compra = blocks.filter { it.text.trim().equals("Compra", true) }
                                     if (divisas.size == 1 && compra.isEmpty() &&
                                         lastOcrTapTarget != "Divisas") {
-                                        dispatchOcrTap(divisas.first().boundingBox, "Divisas")
+                                        dispatchOcrTap(divisas.first().boundingBox, "Divisas", bitmap.width, bitmap.height)
                                     } else if (compra.size == 1 &&
                                         (divisas.isNotEmpty() || compra.isNotEmpty()) &&
                                         lastOcrTapTarget != "Compra") {
-                                        dispatchOcrTap(compra.first().boundingBox, "Compra")
+                                        dispatchOcrTap(compra.first().boundingBox, "Compra", bitmap.width, bitmap.height)
                                     } else if (divisas.isEmpty() && compra.isEmpty()) {
                                         lastOcrTapTarget = ""
                                     }
@@ -480,12 +481,25 @@ class BdvAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun dispatchOcrTap(bounds: android.graphics.Rect?, target: String) {
-        if (bounds == null || bounds.isEmpty || !bounds.intersect(
-                0, 0, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels
-            )) return
-        val x = bounds.centerX().toFloat()
-        val y = bounds.centerY().toFloat()
+    private fun dispatchOcrTap(
+        bounds: android.graphics.Rect?,
+        target: String,
+        bitmapWidth: Int,
+        bitmapHeight: Int
+    ) {
+        if (bounds == null || bounds.isEmpty || bitmapWidth <= 0 || bitmapHeight <= 0) return
+        // OCR bounds are in screenshot pixels. Gesture coordinates use the
+        // display's logical pixel space, so scale before dispatching the tap.
+        val display = resources.displayMetrics
+        val left = bounds.left.coerceIn(0, bitmapWidth)
+        val top = bounds.top.coerceIn(0, bitmapHeight)
+        val right = bounds.right.coerceIn(0, bitmapWidth)
+        val bottom = bounds.bottom.coerceIn(0, bitmapHeight)
+        if (right <= left || bottom <= top) return
+        val scaleX = display.widthPixels.toFloat() / bitmapWidth.toFloat()
+        val scaleY = display.heightPixels.toFloat() / bitmapHeight.toFloat()
+        val x = ((left + right) / 2f * scaleX).coerceIn(0f, display.widthPixels - 1f)
+        val y = ((top + bottom) / 2f * scaleY).coerceIn(0f, display.heightPixels - 1f)
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 90))
@@ -504,7 +518,7 @@ class BdvAccessibilityService : AccessibilityService() {
                     .putString("last_service_status", "Android canceló el toque OCR sobre $target.")
                     .apply()
             }
-        }, mainExecutor)
+        }, mainHandler)
         if (!accepted) {
             getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
                 .putString("last_service_status", "Android rechazó el gesto OCR sobre $target.")
