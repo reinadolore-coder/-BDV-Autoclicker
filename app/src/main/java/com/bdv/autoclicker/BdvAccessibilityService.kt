@@ -7,6 +7,12 @@ import android.app.KeyguardManager
 import android.text.InputType
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.Gravity
+import android.graphics.PixelFormat
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.view.WindowManager
+import android.widget.Button
 import android.widget.Toast
 import java.math.BigDecimal
 
@@ -32,6 +38,84 @@ class BdvAccessibilityService : AccessibilityService() {
     // Desired currency is inferred from the BDV field label, never from a hardcoded account number.
     private var pendingAccountKind: String? = null
     private var lastDeviceBlockNotice = ""
+    private var overlayWindowManager: WindowManager? = null
+    private var floatingStartButton: Button? = null
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        showFloatingStartButton()
+    }
+
+    private fun showFloatingStartButton() {
+        if (floatingStartButton != null) return
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val button = Button(this).apply {
+            textSize = 12f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setPadding(dp(14), dp(5), dp(14), dp(5))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(24).toFloat()
+                setColor(Color.rgb(0, 137, 123))
+                setStroke(dp(1), Color.WHITE)
+            }
+            elevation = dp(8).toFloat()
+            setOnClickListener {
+                val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+                val activate = !prefs.getBoolean("automation_active", false)
+                prefs.edit().putBoolean("automation_active", activate).apply()
+                text = if (activate) "PAUSAR BOT" else "START"
+                Toast.makeText(
+                    this@BdvAccessibilityService,
+                    if (activate) "Bot activado. Esperando controles de BDV." else "Bot pausado.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = dp(10)
+            y = dp(115)
+        }
+        try {
+            wm.addView(button, params)
+            overlayWindowManager = wm
+            floatingStartButton = button
+            updateFloatingButton()
+        } catch (_: Exception) {
+            floatingStartButton = null
+            overlayWindowManager = null
+        }
+    }
+
+    private fun updateFloatingButton() {
+        floatingStartButton?.text =
+            if (getSharedPreferences("bdv_state", MODE_PRIVATE)
+                    .getBoolean("automation_active", false)) "PAUSAR BOT" else "START"
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
+
+    private fun removeFloatingStartButton() {
+        val button = floatingStartButton ?: return
+        try { overlayWindowManager?.removeView(button) } catch (_: Exception) { }
+        floatingStartButton = null
+        overlayWindowManager = null
+    }
+
+    override fun onDestroy() {
+        removeFloatingStartButton()
+        super.onDestroy()
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null ||
@@ -49,6 +133,7 @@ class BdvAccessibilityService : AccessibilityService() {
         // The service only acts after the user explicitly presses START.
         // Opening BDV manually does not silently arm the automation.
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        updateFloatingButton()
         if (!prefs.getBoolean("automation_active", false)) return
 
         // Accessibility clicks cannot work reliably while Android is locked or
