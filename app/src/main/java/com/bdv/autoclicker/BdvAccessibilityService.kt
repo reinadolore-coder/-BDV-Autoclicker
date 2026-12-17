@@ -27,6 +27,8 @@ class BdvAccessibilityService : AccessibilityService() {
     private var restartPending = false
     private var unexpectedErrorActive = false
     private var lastClickedTarget = ""
+    // Desired currency is inferred from the BDV field label, never from a hardcoded account number.
+    private var pendingAccountKind: String? = null
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null ||
@@ -107,6 +109,44 @@ class BdvAccessibilityService : AccessibilityService() {
             if (lastActionKey.endsWith(":ErrorAceptar")) {
                 lastActionKey = ""
                 lastActionScreenSignature = ""
+            }
+        }
+
+        // Account selection is semantic: infer the required currency from the
+        // selector label, open that selector, then choose only one visible option
+        // whose account type clearly matches. No account number is hardcoded.
+        if (!unexpectedError && !mechanismClosed) {
+            val originSelector = listOf("Cuenta a debitar", "Cuenta de origen", "Cuenta origen")
+                .firstOrNull { wanted -> labels.any { it.trim().equals(wanted, ignoreCase = true) } }
+            val destinationSelector = listOf("Cuenta destino", "Cuenta de destino")
+                .firstOrNull { wanted -> labels.any { it.trim().equals(wanted, ignoreCase = true) } }
+
+            if (pendingAccountKind == null && originSelector != null &&
+                clickUniqueExactLabel(root, originSelector)) {
+                pendingAccountKind = "VES"
+                lastClickedTarget = originSelector
+            } else if (pendingAccountKind == null && destinationSelector != null &&
+                clickUniqueExactLabel(root, destinationSelector)) {
+                pendingAccountKind = "USD"
+                lastClickedTarget = destinationSelector
+            } else if (pendingAccountKind != null) {
+                val wantedKind = pendingAccountKind!!
+                val options = collectAccountOptionLabels(root, wantedKind)
+                if (options.size == 1 && clickUniqueExactLabel(root, options.first())) {
+                    pendingAccountKind = null
+                    lastClickedTarget = options.first()
+                    lastActionKey = ""
+                    lastActionScreenSignature = ""
+                    Toast.makeText(
+                        this,
+                        if (wantedKind == "VES") "Cuenta en bolívares seleccionada por tipo." else "Cuenta en dólares seleccionada por tipo.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else if (options.size > 1) {
+                    // Several accounts share the same currency/type: do not guess.
+                    pendingAccountKind = null
+                    Toast.makeText(this, "Hay varias cuentas del mismo tipo. Selección automática detenida para evitar elegir una incorrecta.", Toast.LENGTH_LONG).show()
+                }
             }
         }
 
@@ -213,6 +253,44 @@ class BdvAccessibilityService : AccessibilityService() {
             lastNotice = notice
             Toast.makeText(this, notice, Toast.LENGTH_LONG).show()
         }
+    }
+
+    /**
+     * Returns visible account option labels matching the requested currency.
+     * We intentionally require a clear account-type phrase and exactly one
+     * distinct label before any click is attempted.
+     */
+    private fun collectAccountOptionLabels(root: AccessibilityNodeInfo, kind: String): List<String> {
+        val found = linkedSetOf<String>()
+        fun walk(node: AccessibilityNodeInfo?) {
+            if (node == null) return
+            if (!node.isEditable) {
+                val text = node.text?.toString()?.trim().orEmpty()
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                val candidates = listOf(text, desc).filter { it.isNotBlank() }
+                for (label in candidates) {
+                    val lower = label.lowercase()
+                    val isAccount = lower.contains("cuenta") || lower.contains("saldo cuenta")
+                    val matchesCurrency = if (kind == "VES") {
+                        lower.contains("cuenta corriente") ||
+                            lower.contains("bolívar") || lower.contains("bolivar") ||
+                            lower.contains("bs.")
+                    } else {
+                        lower.contains("cuenta usd") || lower.contains("dólar") ||
+                            lower.contains("dolar") || Regex("""\\busd\\b""").containsMatchIn(lower)
+                    }
+                    val excludesOtherCurrency = if (kind == "VES") {
+                        !lower.contains("usd") && !lower.contains("dólar") && !lower.contains("dolar")
+                    } else {
+                        !lower.contains("bolívar") && !lower.contains("bolivar") && !lower.contains("bs.")
+                    }
+                    if (isAccount && matchesCurrency && excludesOtherCurrency) found.add(label)
+                }
+            }
+            for (i in 0 until node.childCount) walk(node.getChild(i))
+        }
+        walk(root)
+        return found.toList()
     }
 
     /**
