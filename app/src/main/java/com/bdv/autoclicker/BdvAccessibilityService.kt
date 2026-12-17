@@ -240,7 +240,9 @@ class BdvAccessibilityService : AccessibilityService() {
             lastClickedTarget.equals("Divisas", ignoreCase = true) &&
             !hasCompraAccessibilityLabel
         val noNavigationLabels = !hasDivisasAccessibilityLabel && !hasCompraAccessibilityLabel
-        if ((noNavigationLabels || menuMayBeCanvasOnly) &&
+        val amountScreenNeedsOcr = labels.any { it.trim().equals("Monto", true) } &&
+            !joined.contains("monto máximo")
+        if ((noNavigationLabels || menuMayBeCanvasOnly || amountScreenNeedsOcr) &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             requestOcrNavigation(packageName)
         }
@@ -548,6 +550,37 @@ class BdvAccessibilityService : AccessibilityService() {
                                         return@addOnSuccessListener
                                     }
                                     val lines = result.textBlocks.flatMap { it.lines }
+                                    // On some BDV versions the large form is a canvas and
+                                    // its maximum is invisible to AccessibilityNodeInfo.
+                                    // Read the exact "Monto máximo" notice locally with OCR.
+                                    val maxMatch = Regex("""monto\\s+m[aá]ximo[^0-9]{0,100}([0-9][0-9.,]*)""")
+                                        .find(result.text.lowercase())
+                                    if (maxMatch != null) {
+                                        val raw = maxMatch.groupValues[1]
+                                        val normalized = when {
+                                            raw.contains(',') && raw.contains('.') -> if (raw.lastIndexOf(',') > raw.lastIndexOf('.')) raw.replace(".", "").replace(',', '.') else raw.replace(",", "")
+                                            raw.contains(',') -> raw.replace(',', '.')
+                                            else -> raw
+                                        }
+                                        val maximum = normalized.toDoubleOrNull()
+                                        if (maximum != null && maximum > 0 && maximum.isFinite()) {
+                                            val state = getSharedPreferences("bdv_state", MODE_PRIVATE)
+                                            state.edit().putString("limit_text", raw)
+                                                .putString("limit_usd", maximum.toString()).apply()
+                                            if (!state.getBoolean("final_amount_submitted", false) &&
+                                                !state.getBoolean("limit_back_sent", false)) {
+                                                state.edit().putBoolean("limit_retry_pending", true)
+                                                    .putBoolean("limit_back_sent", true).apply()
+                                                lastFilledFieldKey = ""
+                                                state.edit().putString(
+                                                    "last_service_status",
+                                                    "OCR detectó máximo BDV: $raw USD. Regresando a Compra para colocar ese monto exacto."
+                                                ).apply()
+                                                performGlobalAction(GLOBAL_ACTION_BACK)
+                                                return@addOnSuccessListener
+                                            }
+                                        }
+                                    }
                                     val divisas = lines.filter { it.text.trim().equals("Divisas", true) }
                                     val compra = lines.filter { it.text.trim().equals("Compra", true) }
                                     if (divisas.size == 1 && compra.isEmpty() &&
