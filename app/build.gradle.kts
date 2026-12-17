@@ -29,7 +29,8 @@ android {
 
     buildTypes {
         getByName("release") {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             val signingReady = listOf(
                 "ANDROID_KEYSTORE_PATH",
                 "ANDROID_KEYSTORE_PASSWORD",
@@ -54,5 +55,5 @@ android {
 
 
 dependencies {
-    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.2")
 }
