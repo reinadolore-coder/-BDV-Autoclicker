@@ -316,6 +316,14 @@ class MainActivity : Activity() {
     }
 
     private fun launchBdv() {
+        // A previous BDV session's limit must never be presented as if it
+        // belonged to the new purchase session. The service will repopulate
+        // these values only after reading the current BDV screen.
+        getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+            .remove("limit_text")
+            .remove("limit_usd")
+            .apply()
+        detectedLimitUsd = null
         readDetectedLimit()
         if (rateVerifiedToday) calculateTotal()
         else result.text = "START activo. Abriendo BDV; actualiza la tasa al regresar."
