@@ -322,6 +322,8 @@ class MainActivity : Activity() {
             .remove("limit_text")
             .remove("limit_usd")
             .putBoolean("probe_submitted", false)
+            .putBoolean("origin_account_selected", false)
+            .putBoolean("destination_account_selected", false)
             .putBoolean("limit_retry_pending", false)
             .putBoolean("limit_back_sent", false)
             .putBoolean("final_amount_submitted", false)
