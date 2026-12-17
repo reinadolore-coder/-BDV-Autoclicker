@@ -240,7 +240,7 @@ class BdvAccessibilityService : AccessibilityService() {
             lastClickedTarget.equals("Divisas", ignoreCase = true) &&
             !hasCompraAccessibilityLabel
         val noNavigationLabels = !hasDivisasAccessibilityLabel && !hasCompraAccessibilityLabel
-        val amountScreenNeedsOcr = labels.any { it.trim().equals("Monto", true) } &&
+        val amountScreenNeedsOcr = labels.any { it.trim().trimEnd(":").equals("Monto", true) } &&
             !joined.contains("monto máximo")
         if ((noNavigationLabels || menuMayBeCanvasOnly || amountScreenNeedsOcr) &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -581,7 +581,13 @@ class BdvAccessibilityService : AccessibilityService() {
                                             }
                                         }
                                     }
-                                    if (allowNavigationTaps) {
+                                    val ocrShowsPurchaseForm = lines.any {
+                                        it.text.trim().trimEnd(":").equals("Monto", true) ||
+                                            it.text.trim().startsWith("Monto máximo", true) ||
+                                            it.text.trim().startsWith("Cuenta a debitar", true) ||
+                                            it.text.trim().startsWith("Cuenta destino", true)
+                                    }
+                                    if (allowNavigationTaps && !ocrShowsPurchaseForm) {
                                         val divisas = lines.filter { it.text.trim().equals("Divisas", true) }
                                         val compra = lines.filter { it.text.trim().equals("Compra", true) }
                                         if (divisas.size == 1 && compra.isEmpty() &&
