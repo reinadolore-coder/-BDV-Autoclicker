@@ -161,21 +161,23 @@ class MainActivity : Activity() {
                     .putString("target_usd", amount.text.toString().trim())
                     .apply()
             }
-            if (!rateVerifiedToday) {
-                result.text = "Primero actualiza y verifica la tasa correspondiente a hoy."
-            } else if (!isObserverEnabled()) {
+            if (!isObserverEnabled()) {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             } else {
                 readDetectedLimit()
-                calculateTotal()
+                if (rateVerifiedToday) calculateTotal()
+                else result.text = "Abriendo BDV. Actualiza la tasa cuando regreses."
                 val launchIntent = packageManager.getInstalledApplications(0)
                     .asSequence()
                     .filter { it.packageName != packageName &&
                         (it.packageName.contains("bdv", true) || it.packageName.contains("venezuela", true)) }
                     .mapNotNull { packageManager.getLaunchIntentForPackage(it.packageName) }
                     .firstOrNull()
-                if (launchIntent != null) startActivity(launchIntent)
-                else result.text = "No encuentro la app BDV instalada. Ábrela manualmente."
+                if (launchIntent != null) {
+                    startActivity(launchIntent)
+                } else {
+                    result.text = "No pude localizar BDV automáticamente. Abre Banco de Venezuela desde su icono."
+                }
             }
         }, fullWidth())
         content.addView(space(8))
