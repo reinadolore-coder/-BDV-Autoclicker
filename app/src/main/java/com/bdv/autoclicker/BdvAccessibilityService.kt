@@ -72,16 +72,27 @@ class BdvAccessibilityService : AccessibilityService() {
         if (unexpectedError) {
             if (lastNotice != "unexpected-error") {
                 lastNotice = "unexpected-error"
-                Toast.makeText(this, "Error inesperado detectado. Esperando que BDV permita continuar…", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Error inesperado detectado. Intentando cerrar el aviso y continuar…", Toast.LENGTH_LONG).show()
+            }
+            // Dismissing a uniquely labelled Aceptar button is safe; never
+            // choose a generic retry or purchase action for an unknown error.
+            val dismissKey = "$packageName:${root.windowId}:ErrorAceptar"
+            if (dismissKey != lastActionKey && clickUniqueExactLabel(root, "Aceptar")) {
+                lastActionKey = dismissKey
+                lastActionScreenSignature = "error inesperado"
             }
         } else if (lastNotice == "unexpected-error") {
             lastNotice = ""
+            if (lastActionKey.endsWith(":ErrorAceptar")) {
+                lastActionKey = ""
+                lastActionScreenSignature = ""
+            }
         }
 
         // Event-driven progression. Ignore dynamic countdown/number labels in
         // the screen signature so a changing timer cannot trigger repeat taps.
         // A disabled button remains eligible on the next content-change event.
-        if (!unexpectedError) {
+        if (!unexpectedError && !mechanismClosed) {
             val hasDivisas = labels.any { it.trim().equals("Divisas", ignoreCase = true) }
             val actionTarget = when {
                 restartPending && hasDivisas -> "Divisas"
