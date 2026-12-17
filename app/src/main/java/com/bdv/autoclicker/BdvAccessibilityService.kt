@@ -258,9 +258,19 @@ class BdvAccessibilityService : AccessibilityService() {
         val noNavigationLabels = !hasDivisasAccessibilityLabel && !hasCompraAccessibilityLabel
         val amountScreenNeedsOcr = labels.any { it.trim().trimEnd(":").equals("Monto", true) } &&
             !joined.contains("monto máximo")
-        if ((noNavigationLabels || menuMayBeCanvasOnly || amountScreenNeedsOcr) &&
+        // After the first Continue, the maximum may be drawn in a WebView/canvas
+        // and the screen may still expose a generic "Compra" label. Force a
+        // read-only OCR pass until the per-purchase maximum is found.
+        val probeNeedsLimitOcr = prefs.getBoolean("probe_submitted", false) &&
+            !prefs.getBoolean("final_amount_submitted", false) &&
+            !prefs.getBoolean("limit_back_sent", false) &&
+            !joined.contains("monto máximo")
+        if ((noNavigationLabels || menuMayBeCanvasOnly || amountScreenNeedsOcr || probeNeedsLimitOcr) &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            requestOcrNavigation(packageName, allowNavigationTaps = !amountScreenNeedsOcr)
+            requestOcrNavigation(
+                packageName,
+                allowNavigationTaps = !amountScreenNeedsOcr && !probeNeedsLimitOcr
+            )
         }
         // Keep a successful tap latched while its label remains on the same
         // screen. A timeout alone is not proof that BDV navigated; clearing it
