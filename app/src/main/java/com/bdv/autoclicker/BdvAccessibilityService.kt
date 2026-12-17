@@ -247,7 +247,7 @@ class BdvAccessibilityService : AccessibilityService() {
         // Keep a successful tap latched while its label remains on the same
         // screen. A timeout alone is not proof that BDV navigated; clearing it
         // caused repeated taps on Divisas/Compra when BDV ignored an action.
-        if (lastClickedTarget.isNotBlank() &&
+        if (lastClickedTarget.isNotBlank() && labels.isNotEmpty() &&
             labels.none { it.trim().equals(lastClickedTarget, ignoreCase = true) }) {
             lastClickedTarget = ""
             lastNavigationClickAt = 0L
@@ -514,10 +514,10 @@ class BdvAccessibilityService : AccessibilityService() {
                                     val compra = lines.filter { it.text.trim().equals("Compra", true) }
                                     val now = System.currentTimeMillis()
                                     if (divisas.size == 1 && compra.isEmpty() &&
-                                        (lastOcrTapTarget != "Divisas" || now - lastOcrTapAt > 2200L)) {
+                                        !lastClickedTarget.equals("Divisas", ignoreCase = true)) {
                                         dispatchOcrTap(divisas.first().boundingBox, "Divisas", bitmap.width, bitmap.height)
                                     } else if (compra.size == 1 && divisas.isNotEmpty() &&
-                                        (lastOcrTapTarget != "Compra" || now - lastOcrTapAt > 2200L)) {
+                                        !lastClickedTarget.equals("Compra", ignoreCase = true)) {
                                         dispatchOcrTap(compra.first().boundingBox, "Compra", bitmap.width, bitmap.height)
                                     } else if (divisas.isEmpty() && compra.isEmpty()) {
                                         lastOcrTapTarget = ""
