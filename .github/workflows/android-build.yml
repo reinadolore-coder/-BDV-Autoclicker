@@ -1,5 +1,11 @@
 name: Android build
 
+# Keep only the newest build for a branch. Intermediate commits should not
+# produce separate APKs while several fixes are being integrated.
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [ "main" ]
