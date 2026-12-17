@@ -155,11 +155,14 @@ class BdvAccessibilityService : AccessibilityService() {
         // A disabled button remains eligible on the next content-change event.
         if (!unexpectedError && !mechanismClosed) {
             val hasDivisas = labels.any { it.trim().equals("Divisas", ignoreCase = true) }
+            val hasCompra = labels.any { it.trim().equals("Compra", ignoreCase = true) }
             val actionTarget = when {
                 restartPending && hasDivisas -> "Divisas"
                 restartPending -> null
-                labels.any { it.trim().equals("Compra", ignoreCase = true) } -> "Compra"
-                hasDivisas -> "Divisas"
+                // Always enter Divisas first. If BDV keeps the Divisas label
+                // visible on the next screen, advance to Compra after that click.
+                hasDivisas && lastClickedTarget != "Divisas" -> "Divisas"
+                hasCompra && (lastClickedTarget == "Divisas" || !hasDivisas) -> "Compra"
                 labels.any { it.trim().equals("Continuar", ignoreCase = true) } -> "Continuar"
                 else -> null
             }
@@ -298,32 +301,35 @@ class BdvAccessibilityService : AccessibilityService() {
      * clickable node (or clickable ancestor). Ambiguous matches are ignored.
      */
     private fun clickUniqueExactLabel(root: AccessibilityNodeInfo, target: String): Boolean {
-        val matches = mutableListOf<AccessibilityNodeInfo>()
+        // Resolve text/description matches to their nearest enabled clickable
+        // ancestor. Duplicate label nodes that map to the same control count once.
+        val candidates = linkedMapOf<String, AccessibilityNodeInfo>()
         fun find(node: AccessibilityNodeInfo?) {
             if (node == null) return
             val textLabel = node.text?.toString()?.trim().orEmpty()
             val descriptionLabel = node.contentDescription?.toString()?.trim().orEmpty()
             if (textLabel.equals(target, ignoreCase = true) ||
                 descriptionLabel.equals(target, ignoreCase = true)) {
-                // Count a node once even when both text and contentDescription
-                // expose the same accessible label.
-                if (matches.none { it == node }) matches.add(node)
+                var candidate: AccessibilityNodeInfo? = node
+                var depth = 0
+                while (candidate != null && depth < 7) {
+                    if (candidate.isClickable && candidate.isEnabled &&
+                        candidate.isVisibleToUser) {
+                        val rect = android.graphics.Rect()
+                        candidate.getBoundsInScreen(rect)
+                        val key = "${candidate.viewIdResourceName.orEmpty()}|${candidate.className}|${rect.flattenToString()}"
+                        candidates.putIfAbsent(key, candidate)
+                        break
+                    }
+                    candidate = candidate.parent
+                    depth++
+                }
             }
             for (i in 0 until node.childCount) find(node.getChild(i))
         }
         find(root)
-        if (matches.size != 1) return false
-
-        var candidate: AccessibilityNodeInfo? = matches.first()
-        var depth = 0
-        while (candidate != null && depth < 6) {
-            if (candidate.isClickable && candidate.isEnabled) {
-                return candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            }
-            candidate = candidate.parent
-            depth++
-        }
-        return false
+        if (candidates.size != 1) return false
+        return candidates.values.first().performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     /**
