@@ -13,15 +13,18 @@ import java.math.BigDecimal
  * It may click unique, exact "Divisas", "Compra", and non-final "Continuar"
  * controls only when their clickable ancestor is enabled. Disabled controls
  * are retried on subsequent accessibility events; no timed blind taps are used.
- * It fills only a uniquely labelled numeric "Monto" field. It never reads
- * editable-field contents, credentials, OTPs, PINs, or biometric data, and
- * never clicks "Comprar", biometric approval, or final transaction controls.
+ * A visible "Mecanismo cerrado" message resets the navigation sequence so it
+ * can restart at Divisas. "Error inesperado" is treated as transient: actions
+ * wait until that message disappears, then observation resumes. It fills only
+ * a uniquely labelled numeric "Monto" field and never reads credentials, OTPs,
+ * PINs, biometric data, or clicks final purchase/approval controls.
  */
 class BdvAccessibilityService : AccessibilityService() {
     private var lastNotice = ""
     private var lastFilledFieldKey = ""
     private var lastActionKey = ""
     private var lastActionScreenSignature = ""
+    private var restartPending = false
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null ||
@@ -50,25 +53,61 @@ class BdvAccessibilityService : AccessibilityService() {
 
         collect(root)
         val joined = labels.joinToString(" ").lowercase()
+        val mechanismClosed = joined.contains("mecanismo cerrado")
+        val unexpectedError = joined.contains("error inesperado")
 
-        // Event-driven progression: prefer the menu's Compra option, then
-        // a non-final Continuar button. Never tap Comprar or final approvals.
-        // If the control is disabled, do not mark it as handled: a later
-        // window-content event will retry after BDV enables it.
-        val actionTarget = when {
-            labels.any { it.trim().equals("Compra", ignoreCase = true) } -> "Compra"
-            labels.any { it.trim().equals("Divisas", ignoreCase = true) } -> "Divisas"
-            labels.any { it.trim().equals("Continuar", ignoreCase = true) } -> "Continuar"
-            else -> null
+        // "Mecanismo cerrado" is the only error that resets the flow.
+        // Reset once, then wait for BDV to expose its Divisas menu again.
+        if (mechanismClosed && !restartPending) {
+            restartPending = true
+            lastActionKey = ""
+            lastActionScreenSignature = ""
+            lastFilledFieldKey = ""
+            Toast.makeText(this, "Mecanismo cerrado. Reiniciando el recorrido desde Divisas cuando BDV lo permita.", Toast.LENGTH_LONG).show()
         }
-        if (actionTarget != null) {
-            val actionKey = "$packageName:${root.windowId}:$actionTarget"
-            val screenSignature = labels.joinToString("|").lowercase()
-            if (actionKey != lastActionKey || screenSignature != lastActionScreenSignature) {
-                val clicked = clickUniqueExactLabel(root, actionTarget)
-                if (clicked) {
-                    lastActionKey = actionKey
-                    lastActionScreenSignature = screenSignature
+
+        // A generic unexpected error is transient: do not abandon the run,
+        // but do not click through a visible error dialog. Resume automatically
+        // on the next accessibility event after the message disappears.
+        if (unexpectedError) {
+            if (lastNotice != "unexpected-error") {
+                lastNotice = "unexpected-error"
+                Toast.makeText(this, "Error inesperado detectado. Esperando que BDV permita continuar…", Toast.LENGTH_LONG).show()
+            }
+        } else if (lastNotice == "unexpected-error") {
+            lastNotice = ""
+        }
+
+        // Event-driven progression. Ignore dynamic countdown/number labels in
+        // the screen signature so a changing timer cannot trigger repeat taps.
+        // A disabled button remains eligible on the next content-change event.
+        if (!unexpectedError) {
+            val hasDivisas = labels.any { it.trim().equals("Divisas", ignoreCase = true) }
+            val actionTarget = when {
+                restartPending && hasDivisas -> "Divisas"
+                restartPending -> null
+                labels.any { it.trim().equals("Compra", ignoreCase = true) } -> "Compra"
+                hasDivisas -> "Divisas"
+                labels.any { it.trim().equals("Continuar", ignoreCase = true) } -> "Continuar"
+                else -> null
+            }
+            if (actionTarget != null) {
+                val actionKey = "$packageName:${root.windowId}:$actionTarget"
+                val screenSignature = labels
+                    .map { it.trim().lowercase() }
+                    .filter { it.length > 1 && !it.matches(Regex("""[0-9:., ]+""")) }
+                    .distinct()
+                    .sorted()
+                    .joinToString("|")
+                if (actionKey != lastActionKey || screenSignature != lastActionScreenSignature) {
+                    val clicked = clickUniqueExactLabel(root, actionTarget)
+                    if (clicked) {
+                        lastActionKey = actionKey
+                        lastActionScreenSignature = screenSignature
+                        if (restartPending && actionTarget == "Divisas") {
+                            restartPending = false
+                        }
+                    }
                 }
             }
         }
