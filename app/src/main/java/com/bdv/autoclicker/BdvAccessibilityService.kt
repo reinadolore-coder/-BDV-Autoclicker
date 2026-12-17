@@ -411,8 +411,9 @@ class BdvAccessibilityService : AccessibilityService() {
             }
         }
 
-        val limitMatch = Regex("""monto\s+m[aá]ximo[^0-9]{0,100}([0-9][0-9.,]*)""")
+        val limitMatch = Regex("""monto\\s+m[aá]ximo[^0-9]{0,100}([0-9][0-9.,]*)""")
             .find(joined)
+        val flowPrefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         if (limitMatch != null) {
             val raw = limitMatch.groupValues[1]
             val normalizedAmount = when {
@@ -421,44 +422,78 @@ class BdvAccessibilityService : AccessibilityService() {
                 else -> raw
             }
             val numericLimit = normalizedAmount.toDoubleOrNull()
-            if (numericLimit != null && numericLimit > 0) {
-                getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+            if (numericLimit != null && numericLimit > 0 && numericLimit.isFinite()) {
+                flowPrefs.edit()
                     .putString("limit_text", raw)
                     .putString("limit_usd", numericLimit.toString())
                     .apply()
+                // The maximum is revealed only after the first form is submitted.
+                // Return to that form once, replace the probe amount with the exact
+                // BDV maximum, and submit that form again. Never approve the final purchase.
+                if (!flowPrefs.getBoolean("final_amount_submitted", false) &&
+                    !flowPrefs.getBoolean("limit_back_sent", false)) {
+                    flowPrefs.edit().putBoolean("limit_retry_pending", true)
+                        .putBoolean("limit_back_sent", true).apply()
+                    lastFilledFieldKey = ""
+                    prefs.edit().putString(
+                        "last_service_status",
+                        "Máximo BDV detectado: $raw USD. Volviendo al formulario de Compra para colocar el monto exacto."
+                    ).apply()
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    return
+                }
             }
         }
 
-        // The BDV form is the source of truth on every opening. Never reuse
-        // a configured/default amount or a previous session's maximum.
-        // If this screen does not expose an unambiguous "Monto máximo", do not
-        // fill anything; wait for BDV to expose the current limit.
-        val visibleLimit = if (limitMatch != null) {
-            getSharedPreferences("bdv_state", MODE_PRIVATE).getString("limit_usd", null)?.toDoubleOrNull()
-        } else null
-        val effectiveTarget = visibleLimit
-            ?.takeIf { it > 0 && it.isFinite() }
-            ?.let { BigDecimal.valueOf(it).stripTrailingZeros().toPlainString() }
-        val amountLabelVisible = labels.any { it.trim().startsWith("monto", ignoreCase = true) }
+        val amountField = findUniquelyLabelledAmountField(root)
+        val amountLabelVisible = labels.any { it.trim().equals("monto", true) } ||
+            labels.any { it.trim().matches(Regex("""monto\\s*\\(usd\\)""", RegexOption.IGNORE_CASE)) }
         if (!amountLabelVisible) lastFilledFieldKey = ""
 
-        if (!effectiveTarget.isNullOrBlank()) {
-            val amountField = findUniquelyLabelledAmountField(root)
-            if (amountField != null) {
-                val inputClass = amountField.inputType and InputType.TYPE_MASK_CLASS
-                val numericField = inputClass == InputType.TYPE_CLASS_NUMBER ||
-                    inputClass == InputType.TYPE_CLASS_PHONE
-                val fieldKey = "${packageName}:${amountField.windowId}:${amountField.viewIdResourceName ?: "monto"}:${effectiveTarget}"
-                if (numericField && !amountField.isPassword && fieldKey != lastFilledFieldKey) {
-                    val args = Bundle().apply {
-                        putCharSequence(
-                            AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                            effectiveTarget
-                        )
-                    }
-                    if (amountField.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-                        lastFilledFieldKey = fieldKey
-                        Toast.makeText(this, "Monto objetivo colocado. Revisa el valor antes de continuar.", Toast.LENGTH_LONG).show()
+        // First pass: 500 USD is only a probe to make BDV reveal the per-operation
+        // maximum. Second pass: use the exact maximum BDV reported (e.g. 400/300/250).
+        // A successful second Continue ends automation at the final review screen.
+        val retryPending = flowPrefs.getBoolean("limit_retry_pending", false)
+        val probeSubmitted = flowPrefs.getBoolean("probe_submitted", false)
+        val targetForThisForm = when {
+            retryPending -> flowPrefs.getString("limit_usd", null)?.toDoubleOrNull()
+            !probeSubmitted -> 500.0
+            else -> null
+        }
+        val hasPurchaseAccounts = labels.any { it.trim().equals("Cuenta a debitar", true) } &&
+            labels.any { it.trim().equals("Cuenta destino", true) }
+        val hasContinue = labels.any { it.trim().equals("Continuar", true) }
+        if (hasPurchaseAccounts && hasContinue && amountField != null && targetForThisForm != null) {
+            val targetText = BigDecimal.valueOf(targetForThisForm)
+                .stripTrailingZeros().toPlainString()
+            val inputClass = amountField.inputType and InputType.TYPE_MASK_CLASS
+            val numericField = inputClass == InputType.TYPE_CLASS_NUMBER ||
+                inputClass == InputType.TYPE_CLASS_PHONE
+            val fieldKey = "${packageName}:${amountField.windowId}:${amountField.viewIdResourceName ?: "monto"}:${targetText}"
+            if (numericField && !amountField.isPassword &&
+                (fieldKey != lastFilledFieldKey || retryPending)) {
+                val args = Bundle().apply {
+                    putCharSequence(
+                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        targetText
+                    )
+                }
+                if (amountField.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                    lastFilledFieldKey = fieldKey
+                    // Continue is safe only on the first purchase form, which has
+                    // both account selectors and the uniquely labelled amount field.
+                    if (clickUniqueExactLabel(root, "Continuar")) {
+                        if (retryPending) {
+                            flowPrefs.edit().putBoolean("limit_retry_pending", false)
+                                .putBoolean("limit_back_sent", false)
+                                .putBoolean("final_amount_submitted", true).apply()
+                            Toast.makeText(this, "Monto máximo BDV colocado: $targetText USD. Revisa la pantalla final; no se confirma la compra.", Toast.LENGTH_LONG).show()
+                        } else {
+                            flowPrefs.edit().putBoolean("probe_submitted", true).apply()
+                            Toast.makeText(this, "Monto inicial enviado para consultar el máximo por operación de BDV.", Toast.LENGTH_LONG).show()
+                        }
+                    } else {
+                        prefs.edit().putString("last_service_status", "Monto $targetText colocado; esperando el botón Continuar de la pantalla de Compra.").apply()
                     }
                 }
             }
