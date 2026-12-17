@@ -577,6 +577,48 @@ class BdvAccessibilityService : AccessibilityService() {
         }
     }
 
+    // If Android refuses the screenshot/OCR path, fall back to an exact,
+    // unique Accessibility click. Never choose Compra until Divisas was
+    // positively selected, and never act on a purchase form.
+    private fun fallbackAccessibilityNavigation(expectedPackage: String, allowed: Boolean) {
+        if (!allowed) return
+        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        if (!prefs.getBoolean("automation_active", false)) return
+        val root = rootInActiveWindow ?: return
+        if (!rootInActiveWindow?.packageName?.toString().equals(expectedPackage, true)) return
+        val labels = mutableListOf<String>()
+        fun collect(node: AccessibilityNodeInfo?) {
+            if (node == null || labels.size >= 160) return
+            if (!node.isEditable) {
+                node.text?.toString()?.takeIf { it.isNotBlank() }?.let(labels::add)
+                node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let(labels::add)
+            }
+            for (i in 0 until node.childCount) collect(node.getChild(i))
+        }
+        collect(root)
+        val formVisible = labels.any {
+            val value = it.trim().trimEnd(':')
+            value.equals("Monto", true) || value.equals("Cuenta a debitar", true) ||
+                value.equals("Cuenta destino", true) || value.startsWith("Monto máximo", true)
+        }
+        if (formVisible) return
+        val hasDivisas = labels.any { it.trim().equals("Divisas", true) }
+        val hasCompra = labels.any { it.trim().equals("Compra", true) }
+        val target = when {
+            hasDivisas && !lastClickedTarget.equals("Divisas", true) -> "Divisas"
+            lastClickedTarget.equals("Divisas", true) && hasCompra -> "Compra"
+            else -> null
+        } ?: return
+        if (clickUniqueExactLabel(root, target)) {
+            lastClickedTarget = target
+            lastNavigationClickAt = System.currentTimeMillis()
+            prefs.edit().putString(
+                "last_service_status",
+                "OCR no disponible: se ejecutó clic accesible único sobre $target. Esperando cambio de pantalla."
+            ).apply()
+        }
+    }
+
     private fun requestOcrNavigation(expectedPackage: String, allowNavigationTaps: Boolean = true) {
         if (ocrInFlight || System.currentTimeMillis() - lastOcrTapAt < 900) return
         ocrInFlight = true
@@ -591,6 +633,7 @@ class BdvAccessibilityService : AccessibilityService() {
                         hardwareBuffer.close()
                         if (bitmap == null) {
                             ocrInFlight = false
+                            fallbackAccessibilityNavigation(expectedPackage, allowNavigationTaps)
                             return
                         }
                         textRecognizer.process(InputImage.fromBitmap(bitmap, 0))
@@ -684,20 +727,23 @@ class BdvAccessibilityService : AccessibilityService() {
                                 getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
                                     .putString("last_service_status", "OCR local no pudo leer la pantalla BDV: ${it.message ?: "error"}")
                                     .apply()
+                                fallbackAccessibilityNavigation(expectedPackage, allowNavigationTaps)
                             }
                     } catch (e: Exception) {
                         ocrInFlight = false
                         getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
                             .putString("last_service_status", "No se pudo procesar la captura OCR: ${e.message ?: "error"}")
                             .apply()
+                        fallbackAccessibilityNavigation(expectedPackage, allowNavigationTaps)
                     }
                 }
 
                 override fun onFailure(errorCode: Int) {
                     ocrInFlight = false
                     getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
-                        .putString("last_service_status", "Android bloqueó la captura de pantalla para OCR (código $errorCode).")
+                        .putString("last_service_status", "Android bloqueó la captura OCR (código $errorCode); intentando clic accesible exacto.")
                         .apply()
+                    fallbackAccessibilityNavigation(expectedPackage, allowNavigationTaps)
                 }
             })
         } catch (e: Exception) {
