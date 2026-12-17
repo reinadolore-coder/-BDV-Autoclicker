@@ -256,6 +256,13 @@ class BdvAccessibilityService : AccessibilityService() {
             lastClickedTarget.equals("Divisas", ignoreCase = true) &&
             !hasCompraAccessibilityLabel
         val noNavigationLabels = !hasDivisasAccessibilityLabel && !hasCompraAccessibilityLabel
+        // If Android exposes only "Compra", do not assume Divisas was opened:
+        // the Divisas menu entry may be missing from the accessibility tree.
+        // Force a full-screen OCR pass so the visible Divisas label is found
+        // and tapped before Compra, rather than skipping straight to Compra.
+        val compraWithoutDivisasNeedsOcr = hasCompraAccessibilityLabel &&
+            !hasDivisasAccessibilityLabel &&
+            !lastClickedTarget.equals("Divisas", ignoreCase = true)
         val amountScreenNeedsOcr = labels.any { it.trim().trimEnd(':').equals("Monto", true) } &&
             !joined.contains("monto máximo")
         // After the first Continue, the maximum may be drawn in a WebView/canvas
@@ -265,7 +272,8 @@ class BdvAccessibilityService : AccessibilityService() {
             !prefs.getBoolean("final_amount_submitted", false) &&
             !prefs.getBoolean("limit_back_sent", false) &&
             !joined.contains("monto máximo")
-        if ((noNavigationLabels || menuMayBeCanvasOnly || amountScreenNeedsOcr || probeNeedsLimitOcr) &&
+        if ((noNavigationLabels || menuMayBeCanvasOnly || compraWithoutDivisasNeedsOcr ||
+                amountScreenNeedsOcr || probeNeedsLimitOcr) &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             requestOcrNavigation(
                 packageName,
