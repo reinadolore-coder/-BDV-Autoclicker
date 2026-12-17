@@ -134,6 +134,48 @@ class MainActivity : Activity() {
         amountCard.addView(limitStatus)
         content.addView(amountCard, fullWidth())
 
+        // Optional account matchers let the user choose among multiple BDV
+        // accounts without embedding account numbers in the application.
+        content.addView(space(5))
+        val accountCard = card()
+        accountCard.addView(sectionTitle("CUENTAS BDV", "Opcional · últimos dígitos o texto identificador"))
+        val accountPrefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        val originAccount = EditText(this).apply {
+            hint = "Cuenta origen en bolívares"
+            setSingleLine(true)
+            textSize = 13f
+            setTextColor(ink)
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            background = rounded(intArrayOf(Color.rgb(246, 249, 253), Color.rgb(246, 249, 253)), 12, Color.rgb(225, 232, 242))
+            setText(accountPrefs.getString("origin_account_match", "").orEmpty())
+        }
+        originAccount.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { }
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                accountPrefs.edit().putString("origin_account_match", s?.toString()?.trim().orEmpty()).apply()
+            }
+            override fun afterTextChanged(s: Editable?) { }
+        })
+        accountCard.addView(originAccount, fullWidth())
+        val destinationAccount = EditText(this).apply {
+            hint = "Cuenta destino en dólares"
+            setSingleLine(true)
+            textSize = 13f
+            setTextColor(ink)
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            background = rounded(intArrayOf(Color.rgb(246, 249, 253), Color.rgb(246, 249, 253)), 12, Color.rgb(225, 232, 242))
+            setText(accountPrefs.getString("destination_account_match", "").orEmpty())
+        }
+        destinationAccount.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { }
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                accountPrefs.edit().putString("destination_account_match", s?.toString()?.trim().orEmpty()).apply()
+            }
+            override fun afterTextChanged(s: Editable?) { }
+        })
+        accountCard.addView(destinationAccount, fullWidth())
+        content.addView(accountCard, fullWidth())
+
         content.addView(space(5))
         val totalCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
