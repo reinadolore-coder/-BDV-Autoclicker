@@ -82,21 +82,6 @@ class BdvAccessibilityService : AccessibilityService() {
             elevation = dp(8).toFloat()
             setOnClickListener {
                 val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
-        val sessionToken = prefs.getLong("session_token", 0L)
-        if (sessionToken != lastSessionToken) {
-            lastSessionToken = sessionToken
-            pendingAccountKind = null
-            lastFilledFieldKey = ""
-            lastActionKey = ""
-            lastActionScreenSignature = ""
-            lastClickedTarget = ""
-            lastOcrTapTarget = ""
-            lastOcrTapAt = 0L
-            lastNavigationClickAt = 0L
-            restartPending = false
-            unexpectedErrorActive = false
-            lastNotice = ""
-        }
                 val activate = !prefs.getBoolean("automation_active", false)
                 prefs.edit().putBoolean("automation_active", activate).apply()
                 text = if (activate) "PAUSAR BOT" else "START"
@@ -186,6 +171,21 @@ class BdvAccessibilityService : AccessibilityService() {
         // The launcher stores the exact package it opened. Prefer that identity
         // over guessing from a package-name substring (BDV may use a wrapper).
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        val sessionToken = prefs.getLong("session_token", 0L)
+        if (sessionToken != lastSessionToken) {
+            lastSessionToken = sessionToken
+            pendingAccountKind = null
+            lastFilledFieldKey = ""
+            lastActionKey = ""
+            lastActionScreenSignature = ""
+            lastClickedTarget = ""
+            lastOcrTapTarget = ""
+            lastOcrTapAt = 0L
+            lastNavigationClickAt = 0L
+            restartPending = false
+            unexpectedErrorActive = false
+            lastNotice = ""
+        }
         val expectedPackage = prefs.getString("bdv_package", null)
         val matchesConfiguredPackage = !expectedPackage.isNullOrBlank() &&
             packageName.equals(expectedPackage, ignoreCase = true)
