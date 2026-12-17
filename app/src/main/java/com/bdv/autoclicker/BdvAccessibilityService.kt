@@ -327,7 +327,7 @@ class BdvAccessibilityService : AccessibilityService() {
                 val matchedOptions = if (configuredMatch.isBlank()) emptyList() else
                     options.filter { it.contains(configuredMatch, ignoreCase = true) }
                 val selectedOption = when {
-                    options.size == 1 -> options.first()
+                    options.size == 1 && configuredMatch.isBlank() -> options.first()
                     matchedOptions.size == 1 -> matchedOptions.first()
                     else -> null
                 }
@@ -345,14 +345,14 @@ class BdvAccessibilityService : AccessibilityService() {
                         if (wantedKind == "VES") "Cuenta en bolívares seleccionada." else "Cuenta en dólares seleccionada.",
                         Toast.LENGTH_LONG
                     ).show()
-                } else if (options.size > 1) {
-                    // Never guess between accounts. Require a unique configured
-                    // text fragment (for example the last four digits).
+                } else if (options.isNotEmpty()) {
+                    // Never override an explicitly configured account matcher,
+                    // even when only one currency-compatible option is visible.
                     pendingAccountKind = null
                     val reason = if (configuredMatch.isBlank()) {
                         "Hay varias cuentas. Configura el identificador de la cuenta en BDV Autoclicker."
                     } else {
-                        "El identificador de cuenta no coincide con una sola opción. Revisa la configuración."
+                        "El identificador configurado no coincide con una sola cuenta visible. No se seleccionó ninguna."
                     }
                     prefs.edit().putString("last_service_status", reason).apply()
                     Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
