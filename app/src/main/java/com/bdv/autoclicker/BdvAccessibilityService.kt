@@ -256,7 +256,7 @@ class BdvAccessibilityService : AccessibilityService() {
             lastClickedTarget.equals("Divisas", ignoreCase = true) &&
             !hasCompraAccessibilityLabel
         val noNavigationLabels = !hasDivisasAccessibilityLabel && !hasCompraAccessibilityLabel
-        val amountScreenNeedsOcr = labels.any { it.trim().trimEnd(":").equals("Monto", true) } &&
+        val amountScreenNeedsOcr = labels.any { it.trim().trimEnd(':').equals("Monto", true) } &&
             !joined.contains("monto máximo")
         // After the first Continue, the maximum may be drawn in a WebView/canvas
         // and the screen may still expose a generic "Compra" label. Force a
@@ -627,7 +627,7 @@ class BdvAccessibilityService : AccessibilityService() {
                                         }
                                     }
                                     val ocrShowsPurchaseForm = lines.any {
-                                        it.text.trim().trimEnd(":").equals("Monto", true) ||
+                                        it.text.trim().trimEnd(':').equals("Monto", true) ||
                                             it.text.trim().startsWith("Monto máximo", true) ||
                                             it.text.trim().startsWith("Cuenta a debitar", true) ||
                                             it.text.trim().startsWith("Cuenta destino", true)
