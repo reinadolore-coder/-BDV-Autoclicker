@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Bitmap
 import android.graphics.Path
+import android.graphics.Point
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -284,7 +285,8 @@ class BdvAccessibilityService : AccessibilityService() {
         // screen. A timeout alone is not proof that BDV navigated; clearing it
         // caused repeated taps on Divisas/Compra when BDV ignored an action.
         if (lastClickedTarget.isNotBlank() && labels.isNotEmpty() &&
-            labels.none { it.trim().equals(lastClickedTarget, ignoreCase = true) }) {
+            labels.none { it.trim().equals(lastClickedTarget, ignoreCase = true) } &&
+            !(lastClickedTarget.equals("Divisas", ignoreCase = true) && hasCompraAccessibilityLabel)) {
             lastClickedTarget = ""
             lastNavigationClickAt = 0L
         }
@@ -649,7 +651,7 @@ class BdvAccessibilityService : AccessibilityService() {
                                     if (allowNavigationTaps && !ocrShowsPurchaseForm) {
                                         fun normalizedNavigationLabel(value: String): String =
                                             value.trim()
-                                                .replace(Regex("""\\s+"""), " ")
+                                                .replace(Regex("""\s+"""), " ")
                                                 .trimEnd(':', '.', ',', ';')
                                                 .lowercase()
                                         val divisas = lines.filter {
@@ -665,7 +667,8 @@ class BdvAccessibilityService : AccessibilityService() {
                                         } else if (compra.size == 1 &&
                                             lastClickedTarget.equals("Divisas", ignoreCase = true) &&
                                             !lastClickedTarget.equals("Compra", ignoreCase = true)) {
-                                            // Only select Compra after the Divisas tap has been sent.
+                                            // Divisas was tapped and the menu now exposes Compra.
+                                            dispatchOcrTap(compra.first().boundingBox, "Compra", bitmap.width, bitmap.height)
                                         } else if (divisas.isEmpty() && compra.isEmpty()) {
                                             lastOcrTapTarget = ""
                                         }
@@ -714,16 +717,23 @@ class BdvAccessibilityService : AccessibilityService() {
         if (bounds == null || bounds.isEmpty || bitmapWidth <= 0 || bitmapHeight <= 0) return
         // OCR bounds are in screenshot pixels. Gesture coordinates use the
         // display's logical pixel space, so scale before dispatching the tap.
-        val display = resources.displayMetrics
+        // Gesture coordinates are physical display coordinates, matching the
+        // full-display screenshot. App-window metrics can be shorter because
+        // of system bars and would shift taps vertically on some Android builds.
+        val displaySize = Point()
+        @Suppress("DEPRECATION")
+        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealSize(displaySize)
+        val displayWidth = displaySize.x.takeIf { it > 0 } ?: bitmapWidth
+        val displayHeight = displaySize.y.takeIf { it > 0 } ?: bitmapHeight
         val left = bounds.left.coerceIn(0, bitmapWidth)
         val top = bounds.top.coerceIn(0, bitmapHeight)
         val right = bounds.right.coerceIn(0, bitmapWidth)
         val bottom = bounds.bottom.coerceIn(0, bitmapHeight)
         if (right <= left || bottom <= top) return
-        val scaleX = display.widthPixels.toFloat() / bitmapWidth.toFloat()
-        val scaleY = display.heightPixels.toFloat() / bitmapHeight.toFloat()
-        val x = ((left + right) / 2f * scaleX).coerceIn(0f, display.widthPixels - 1f)
-        val y = ((top + bottom) / 2f * scaleY).coerceIn(0f, display.heightPixels - 1f)
+        val scaleX = displayWidth.toFloat() / bitmapWidth.toFloat()
+        val scaleY = displayHeight.toFloat() / bitmapHeight.toFloat()
+        val x = ((left + right) / 2f * scaleX).coerceIn(0f, displayWidth - 1f)
+        val y = ((top + bottom) / 2f * scaleY).coerceIn(0f, displayHeight - 1f)
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 90))
