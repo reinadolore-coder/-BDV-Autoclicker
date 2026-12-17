@@ -10,10 +10,11 @@ import java.math.BigDecimal
 
 /**
  * Observes visible BDV labels and reports the limit actually displayed.
- * It may fill only a uniquely labelled numeric "Monto" field with the
+ * It may click only unique, exact "Divisas" and "Compra" menu labels,
+ * and fill only a uniquely labelled numeric "Monto" field with the
  * amount configured by the user. It never reads editable-field contents,
- * credentials, OTPs, PINs, or biometric data, and never clicks/continues
- * or confirms a bank operation.
+ * credentials, OTPs, PINs, or biometric data, and never advances forms,
+ * clicks Continue, or confirms a bank operation.
  */
 class BdvAccessibilityService : AccessibilityService() {
     private var lastNotice = ""
