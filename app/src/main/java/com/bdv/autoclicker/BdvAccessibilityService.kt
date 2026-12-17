@@ -54,6 +54,7 @@ class BdvAccessibilityService : AccessibilityService() {
     private var ocrInFlight = false
     private var lastOcrTapTarget = ""
     private var lastOcrTapAt = 0L
+    private var lastNavigationClickAt = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainExecutor = Executor { command -> mainHandler.post(command) }
     private val textRecognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
@@ -232,7 +233,9 @@ class BdvAccessibilityService : AccessibilityService() {
         if (!hasNavigationLabel && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             requestOcrNavigation(packageName)
         }
-        if (lastClickedTarget.isNotBlank() && labels.none { it.trim().equals(lastClickedTarget, ignoreCase = true) }) {
+        if (lastClickedTarget.isNotBlank() &&
+            (labels.none { it.trim().equals(lastClickedTarget, ignoreCase = true) } ||
+                System.currentTimeMillis() - lastNavigationClickAt > 2500L)) {
             lastClickedTarget = ""
         }
         val mechanismClosed = joined.contains("mecanismo cerrado")
@@ -346,8 +349,10 @@ class BdvAccessibilityService : AccessibilityService() {
                     .distinct()
                     .sorted()
                     .joinToString("|")
-                if (actionTarget != lastClickedTarget &&
-                    (actionKey != lastActionKey || screenSignature != lastActionScreenSignature)) {
+                if ((actionTarget != lastClickedTarget ||
+                        System.currentTimeMillis() - lastNavigationClickAt > 2500L) &&
+                    (actionKey != lastActionKey || screenSignature != lastActionScreenSignature ||
+                        System.currentTimeMillis() - lastNavigationClickAt > 2500L)) {
                     val clicked = clickUniqueExactLabel(root, actionTarget)
                     if (!clicked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         // Accessibility exposed the label but not a usable
@@ -358,6 +363,7 @@ class BdvAccessibilityService : AccessibilityService() {
                         lastActionKey = actionKey
                         lastActionScreenSignature = screenSignature
                         lastClickedTarget = actionTarget
+                        lastNavigationClickAt = System.currentTimeMillis()
                         if (restartPending && actionTarget == "Divisas") {
                             restartPending = false
                         }
@@ -454,15 +460,16 @@ class BdvAccessibilityService : AccessibilityService() {
                         textRecognizer.process(InputImage.fromBitmap(bitmap, 0))
                             .addOnSuccessListener(mainExecutor) { result ->
                                 try {
-                                    val blocks = result.textBlocks
-                                    val divisas = blocks.filter { it.text.trim().equals("Divisas", true) }
-                                    val compra = blocks.filter { it.text.trim().equals("Compra", true) }
+                                    // Match individual lines: one text block can contain multiple menu labels.
+                                    val lines = result.textBlocks.flatMap { it.lines }
+                                    val divisas = lines.filter { it.text.trim().equals("Divisas", true) }
+                                    val compra = lines.filter { it.text.trim().equals("Compra", true) }
+                                    val now = System.currentTimeMillis()
                                     if (divisas.size == 1 && compra.isEmpty() &&
-                                        lastOcrTapTarget != "Divisas") {
+                                        (lastOcrTapTarget != "Divisas" || now - lastOcrTapAt > 2200L)) {
                                         dispatchOcrTap(divisas.first().boundingBox, "Divisas", bitmap.width, bitmap.height)
-                                    } else if (compra.size == 1 &&
-                                        (divisas.isNotEmpty() || compra.isNotEmpty()) &&
-                                        lastOcrTapTarget != "Compra") {
+                                    } else if (compra.size == 1 && divisas.isNotEmpty() &&
+                                        (lastOcrTapTarget != "Compra" || now - lastOcrTapAt > 2200L)) {
                                         dispatchOcrTap(compra.first().boundingBox, "Compra", bitmap.width, bitmap.height)
                                     } else if (divisas.isEmpty() && compra.isEmpty()) {
                                         lastOcrTapTarget = ""
