@@ -341,14 +341,6 @@ class BdvAccessibilityService : AccessibilityService() {
             val descriptionLabel = node.contentDescription?.toString()?.trim().orEmpty()
             if (textLabel.equals(target, ignoreCase = true) ||
                 descriptionLabel.equals(target, ignoreCase = true)) {
-                if (!node.isVisibleToUser) {
-                    // Ask Android to reveal the semantic target before attempting
-                    // any click. Never substitute guessed screen coordinates.
-                    if (android.os.Build.VERSION.SDK_INT >= 23 &&
-                        node.performAction(AccessibilityNodeInfo.ACTION_SHOW_ON_SCREEN)) {
-                        return
-                    }
-                }
                 var candidate: AccessibilityNodeInfo? = node
                 var depth = 0
                 while (candidate != null && depth < 7) {
