@@ -127,12 +127,18 @@ class BdvAccessibilityService : AccessibilityService() {
              event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED)) return
 
         val packageName = event.packageName?.toString() ?: return
-        if (!packageName.contains("bdv", ignoreCase = true) &&
-            !packageName.contains("venezuela", ignoreCase = true)) return
+
+        // The launcher stores the exact package it opened. Prefer that identity
+        // over guessing from a package-name substring (BDV may use a wrapper).
+        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        val expectedPackage = prefs.getString("bdv_package", null)
+        val matchesConfiguredPackage = !expectedPackage.isNullOrBlank() &&
+            packageName.equals(expectedPackage, ignoreCase = true)
+        val matchesLegacyName = packageName.contains("bdv", ignoreCase = true) ||
+            packageName.contains("venezuela", ignoreCase = true)
+        if (!matchesConfiguredPackage && !matchesLegacyName) return
 
         // The service only acts after the user explicitly presses START.
-        // Opening BDV manually does not silently arm the automation.
-        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         updateFloatingButton()
         if (!prefs.getBoolean("automation_active", false)) return
 
