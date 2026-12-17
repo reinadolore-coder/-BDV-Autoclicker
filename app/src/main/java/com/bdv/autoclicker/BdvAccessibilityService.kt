@@ -277,7 +277,7 @@ class BdvAccessibilityService : AccessibilityService() {
                             lower.contains("bs.")
                     } else {
                         lower.contains("cuenta usd") || lower.contains("dólar") ||
-                            lower.contains("dolar") || Regex("""\\busd\\b""").containsMatchIn(lower)
+                            lower.contains("dolar") || Regex("""\busd\b""").containsMatchIn(lower)
                     }
                     val excludesOtherCurrency = if (kind == "VES") {
                         !lower.contains("usd") && !lower.contains("dólar") && !lower.contains("dolar")
