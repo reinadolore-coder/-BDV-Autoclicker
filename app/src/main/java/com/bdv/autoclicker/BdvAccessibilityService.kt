@@ -429,16 +429,16 @@ class BdvAccessibilityService : AccessibilityService() {
             }
         }
 
-        val target = getSharedPreferences("bdv_state", MODE_PRIVATE)
-            .getString("target_usd", null)?.trim()
+        // The BDV form is the source of truth on every opening. Never reuse
+        // a configured/default amount or a previous session's maximum.
+        // If this screen does not expose an unambiguous "Monto máximo", do not
+        // fill anything; wait for BDV to expose the current limit.
         val visibleLimit = if (limitMatch != null) {
             getSharedPreferences("bdv_state", MODE_PRIVATE).getString("limit_usd", null)?.toDoubleOrNull()
         } else null
-        val effectiveTarget = target?.toDoubleOrNull()?.let { requested ->
-            if (visibleLimit != null && visibleLimit > 0) minOf(requested, visibleLimit) else requested
-        }?.takeIf { it > 0 && it.isFinite() }?.let {
-            BigDecimal.valueOf(it).stripTrailingZeros().toPlainString()
-        }
+        val effectiveTarget = visibleLimit
+            ?.takeIf { it > 0 && it.isFinite() }
+            ?.let { BigDecimal.valueOf(it).stripTrailingZeros().toPlainString() }
         val amountLabelVisible = labels.any { it.trim().startsWith("monto", ignoreCase = true) }
         if (!amountLabelVisible) lastFilledFieldKey = ""
 
