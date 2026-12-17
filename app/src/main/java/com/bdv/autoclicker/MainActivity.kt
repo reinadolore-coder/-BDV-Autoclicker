@@ -274,13 +274,26 @@ class MainActivity : Activity() {
         readDetectedLimit()
         if (rateVerifiedToday) calculateTotal()
         else result.text = "START activo. Abriendo BDV; actualiza la tasa al regresar."
-        val launchIntent = packageManager.getInstalledApplications(0)
+        val candidate = packageManager.getInstalledApplications(0)
             .asSequence()
-            .filter { it.packageName != packageName &&
-                (it.packageName.contains("bdv", true) || it.packageName.contains("venezuela", true)) }
-            .mapNotNull { packageManager.getLaunchIntentForPackage(it.packageName) }
+            .filter { it.packageName != packageName }
+            .map { app -> app to app.loadLabel(packageManager).toString() }
+            .filter { (app, label) ->
+                app.packageName.contains("bdv", true) ||
+                    app.packageName.contains("venezuela", true) ||
+                    label.contains("Banco de Venezuela", true)
+            }
+            .mapNotNull { (app, _) ->
+                packageManager.getLaunchIntentForPackage(app.packageName)?.let { app.packageName to it }
+            }
             .firstOrNull()
-        if (launchIntent != null) {
+        if (candidate != null) {
+            val (bdvPackage, launchIntent) = candidate
+            getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                .putString("bdv_package", bdvPackage)
+                .putString("last_service_status", "BDV identificado: $bdvPackage. Esperando la pantalla de Divisas.")
+                .apply()
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(launchIntent)
         } else {
             getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
