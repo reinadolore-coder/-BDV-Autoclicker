@@ -512,12 +512,14 @@ class BdvAccessibilityService : AccessibilityService() {
                                     val lines = result.textBlocks.flatMap { it.lines }
                                     val divisas = lines.filter { it.text.trim().equals("Divisas", true) }
                                     val compra = lines.filter { it.text.trim().equals("Compra", true) }
-                                    val now = System.currentTimeMillis()
                                     if (divisas.size == 1 && compra.isEmpty() &&
                                         !lastClickedTarget.equals("Divisas", ignoreCase = true)) {
                                         dispatchOcrTap(divisas.first().boundingBox, "Divisas", bitmap.width, bitmap.height)
-                                    } else if (compra.size == 1 && divisas.isNotEmpty() &&
+                                    } else if (compra.size == 1 &&
+                                        (divisas.isNotEmpty() || lastClickedTarget.equals("Divisas", ignoreCase = true)) &&
                                         !lastClickedTarget.equals("Compra", ignoreCase = true)) {
+                                        // Some BDV menu variants show only the Compra
+                                        // option after Divisas has already been opened.
                                         dispatchOcrTap(compra.first().boundingBox, "Compra", bitmap.width, bitmap.height)
                                     } else if (divisas.isEmpty() && compra.isEmpty()) {
                                         lastOcrTapTarget = ""
