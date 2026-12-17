@@ -65,6 +65,15 @@ class BdvAccessibilityService : AccessibilityService() {
             lastFilledFieldKey = ""
             Toast.makeText(this, "Mecanismo cerrado. Reiniciando el recorrido desde Divisas cuando BDV lo permita.", Toast.LENGTH_LONG).show()
         }
+        if (mechanismClosed) {
+            // Close only the exact, unique acknowledgement of this notice.
+            // The restart remains pending until the Divisas menu is visible.
+            val closeKey = "$packageName:${root.windowId}:MecanismoCerradoAceptar"
+            if (closeKey != lastActionKey && clickUniqueExactLabel(root, "Aceptar")) {
+                lastActionKey = closeKey
+                lastActionScreenSignature = "mecanismo cerrado"
+            }
+        }
 
         // A generic unexpected error is transient: do not abandon the run,
         // but do not click through a visible error dialog. Resume automatically
@@ -204,7 +213,9 @@ class BdvAccessibilityService : AccessibilityService() {
             val descriptionLabel = node.contentDescription?.toString()?.trim().orEmpty()
             if (textLabel.equals(target, ignoreCase = true) ||
                 descriptionLabel.equals(target, ignoreCase = true)) {
-                matches.add(node)
+                // Count a node once even when both text and contentDescription
+                // expose the same accessible label.
+                if (matches.none { it == node }) matches.add(node)
             }
             for (i in 0 until node.childCount) find(node.getChild(i))
         }
