@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private lateinit var result: TextView
     private lateinit var rateStatus: TextView
     private lateinit var limitStatus: TextView
+    private lateinit var automationStatus: TextView
     private lateinit var calculateButton: Button
     private var detectedLimitUsd: Double? = null
     private var rateVerifiedToday = false
@@ -231,6 +232,10 @@ class MainActivity : Activity() {
                 launchBdv()
             }
         }, fullWidth())
+        automationStatus = text("Estado del bot: esperando START.", 12f, blue, true).apply {
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+        }
+        content.addView(automationStatus, fullWidth())
         content.addView(space(8))
         val note = text(
             "USO SEGURO  ·  La app observa etiquetas visibles no editables. No lee claves, PIN, OTP ni datos biométricos; tampoco pulsa confirmar ni ejecuta compras. La huella y la confirmación permanecen bajo tu control. La tasa se consulta a través de BCV Today, un servicio independiente y no una API oficial del BCV.",
@@ -305,6 +310,12 @@ class MainActivity : Activity() {
         if (::limitStatus.isInitialized) {
             readDetectedLimit()
             if (::result.isInitialized && ::amount.isInitialized && ::bcvRate.isInitialized) calculateTotal()
+            if (::automationStatus.isInitialized) {
+                val status = getSharedPreferences("bdv_state", MODE_PRIVATE)
+                    .getString("last_service_status", null)
+                automationStatus.text = status?.let { "Estado del bot: $it" }
+                    ?: "Estado del bot: sin actividad registrada."
+            }
             val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
             if (prefs.getBoolean("start_pending_accessibility", false) && isObserverEnabled()) {
                 prefs.edit().putBoolean("start_pending_accessibility", false)
