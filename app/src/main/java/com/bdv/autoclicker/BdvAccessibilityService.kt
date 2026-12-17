@@ -319,20 +319,43 @@ class BdvAccessibilityService : AccessibilityService() {
             } else if (pendingAccountKind != null) {
                 val wantedKind = pendingAccountKind!!
                 val options = collectAccountOptionLabels(root, wantedKind)
-                if (options.size == 1 && clickUniqueExactLabel(root, options.first())) {
+                val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+                val configuredMatch = prefs.getString(
+                    if (wantedKind == "VES") "origin_account_match" else "destination_account_match",
+                    ""
+                ).orEmpty().trim()
+                val matchedOptions = if (configuredMatch.isBlank()) emptyList() else
+                    options.filter { it.contains(configuredMatch, ignoreCase = true) }
+                val selectedOption = when {
+                    options.size == 1 -> options.first()
+                    matchedOptions.size == 1 -> matchedOptions.first()
+                    else -> null
+                }
+                if (selectedOption != null && clickUniqueExactLabel(root, selectedOption)) {
                     pendingAccountKind = null
-                    lastClickedTarget = options.first()
+                    lastClickedTarget = selectedOption
                     lastActionKey = ""
                     lastActionScreenSignature = ""
+                    prefs.edit().putString(
+                        "last_service_status",
+                        if (wantedKind == "VES") "Cuenta origen seleccionada: coincidencia única." else "Cuenta destino seleccionada: coincidencia única."
+                    ).apply()
                     Toast.makeText(
                         this,
-                        if (wantedKind == "VES") "Cuenta en bolívares seleccionada por tipo." else "Cuenta en dólares seleccionada por tipo.",
+                        if (wantedKind == "VES") "Cuenta en bolívares seleccionada." else "Cuenta en dólares seleccionada.",
                         Toast.LENGTH_LONG
                     ).show()
                 } else if (options.size > 1) {
-                    // Several accounts share the same currency/type: do not guess.
+                    // Never guess between accounts. Require a unique configured
+                    // text fragment (for example the last four digits).
                     pendingAccountKind = null
-                    Toast.makeText(this, "Hay varias cuentas del mismo tipo. Selección automática detenida para evitar elegir una incorrecta.", Toast.LENGTH_LONG).show()
+                    val reason = if (configuredMatch.isBlank()) {
+                        "Hay varias cuentas. Configura el identificador de la cuenta en BDV Autoclicker."
+                    } else {
+                        "El identificador de cuenta no coincide con una sola opción. Revisa la configuración."
+                    }
+                    prefs.edit().putString("last_service_status", reason).apply()
+                    Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
                 }
             }
         }
