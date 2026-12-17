@@ -493,7 +493,7 @@ class BdvAccessibilityService : AccessibilityService() {
 
         val amountField = findUniquelyLabelledAmountField(root)
         val amountLabelVisible = labels.any { it.trim().trimEnd(':').equals("monto", true) } ||
-            labels.any { it.trim().matches(Regex("""monto\s*\(usd\)""", RegexOption.IGNORE_CASE)) }
+            labels.any { it.trim().trimEnd(':').matches(Regex("""monto\s*\(usd\)""", RegexOption.IGNORE_CASE)) }
         if (!amountLabelVisible) lastFilledFieldKey = ""
 
         // First pass: 500 USD is only a probe to make BDV reveal the per-operation
