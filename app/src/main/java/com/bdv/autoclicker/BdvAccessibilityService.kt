@@ -244,10 +244,13 @@ class BdvAccessibilityService : AccessibilityService() {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             requestOcrNavigation(packageName)
         }
+        // Keep a successful tap latched while its label remains on the same
+        // screen. A timeout alone is not proof that BDV navigated; clearing it
+        // caused repeated taps on Divisas/Compra when BDV ignored an action.
         if (lastClickedTarget.isNotBlank() &&
-            (labels.none { it.trim().equals(lastClickedTarget, ignoreCase = true) } ||
-                System.currentTimeMillis() - lastNavigationClickAt > 2500L)) {
+            labels.none { it.trim().equals(lastClickedTarget, ignoreCase = true) }) {
             lastClickedTarget = ""
+            lastNavigationClickAt = 0L
         }
         val mechanismClosed = joined.contains("mecanismo cerrado")
         val unexpectedError = joined.contains("error inesperado")
@@ -349,7 +352,8 @@ class BdvAccessibilityService : AccessibilityService() {
                 hasDivisas && hasCompra -> "Compra"
                 // Some BDV layouts omit the Divisas heading from the accessibility tree.
                 hasCompra -> "Compra"
-                labels.any { it.trim().equals("Continuar", ignoreCase = true) } -> "Continuar"
+                // Never auto-press a generic Continue control: on an unknown
+                // BDV layout it could advance into a financial authorization.
                 else -> null
             }
             if (actionTarget != null) {
@@ -360,10 +364,8 @@ class BdvAccessibilityService : AccessibilityService() {
                     .distinct()
                     .sorted()
                     .joinToString("|")
-                if ((actionTarget != lastClickedTarget ||
-                        System.currentTimeMillis() - lastNavigationClickAt > 2500L) &&
-                    (actionKey != lastActionKey || screenSignature != lastActionScreenSignature ||
-                        System.currentTimeMillis() - lastNavigationClickAt > 2500L)) {
+                if (actionTarget != lastClickedTarget &&
+                    (actionKey != lastActionKey || screenSignature != lastActionScreenSignature)) {
                     val clicked = clickUniqueExactLabel(root, actionTarget)
                     if (!clicked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         // Accessibility exposed the label but not a usable
