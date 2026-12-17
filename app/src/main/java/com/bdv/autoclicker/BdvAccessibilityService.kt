@@ -19,6 +19,7 @@ class BdvAccessibilityService : AccessibilityService() {
     private var lastNotice = ""
     private var lastFilledFieldKey = ""
     private var lastNavigationKey = ""
+    private var lastNavigationScreenSignature = ""
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null ||
@@ -57,9 +58,14 @@ class BdvAccessibilityService : AccessibilityService() {
         }
         if (navigationTarget != null) {
             val navigationKey = "$packageName:${root.windowId}:$navigationTarget"
-            if (navigationKey != lastNavigationKey) {
+            val screenSignature = labels.joinToString("|").lowercase()
+            if (navigationKey != lastNavigationKey &&
+                screenSignature != lastNavigationScreenSignature) {
                 val clicked = clickUniqueExactLabel(root, navigationTarget)
-                if (clicked) lastNavigationKey = navigationKey
+                if (clicked) {
+                    lastNavigationKey = navigationKey
+                    lastNavigationScreenSignature = screenSignature
+                }
             }
         }
 
