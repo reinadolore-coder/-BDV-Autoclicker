@@ -103,11 +103,10 @@ class MainActivity : Activity() {
 
         content.addView(space(5))
         val amountCard = card()
-        amountCard.addView(sectionTitle("TU MONTO OBJETIVO", "Sin límite fijo en la app"))
+        amountCard.addView(sectionTitle("MONTO AUTOMÁTICO BDV", "El bot leerá el máximo que muestre el formulario en cada apertura."))
         amount = EditText(this).apply {
-            hint = "Ejemplo: 500"
+            hint = "Lo determina el máximo visible en BDV"
             inputType = 8194
-            setText("500")
             textSize = 18f
             setTextColor(ink)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
