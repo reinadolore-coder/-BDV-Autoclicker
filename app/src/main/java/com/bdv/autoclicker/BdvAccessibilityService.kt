@@ -561,6 +561,10 @@ class BdvAccessibilityService : AccessibilityService() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 lastOcrTapTarget = target
                 lastOcrTapAt = System.currentTimeMillis()
+                // Treat an accepted OCR gesture like an accessibility click so
+                // the event loop does not immediately issue a second tap.
+                lastClickedTarget = target
+                lastNavigationClickAt = lastOcrTapAt
                 getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
                     .putString("last_service_status", "OCR identificó $target y Android aceptó el toque. Esperando cambio de pantalla.")
                     .apply()
