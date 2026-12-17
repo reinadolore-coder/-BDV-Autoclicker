@@ -435,19 +435,23 @@ class BdvAccessibilityService : AccessibilityService() {
                     .joinToString("|")
                 if (actionTarget != lastClickedTarget &&
                     (actionKey != lastActionKey || screenSignature != lastActionScreenSignature)) {
-                    val clicked = clickUniqueExactLabel(root, actionTarget)
-                    if (!clicked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        // Accessibility exposed the label but not a usable
-                        // clickable control; let local OCR locate its visible bounds.
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        // BDV's Divisas menu can expose a clickable container
+                        // whose ACTION_CLICK succeeds without opening the menu.
+                        // Use OCR bounds to tap the visible navigation label itself.
+                        // OCR selects Divisas on the home screen and Compra once
+                        // the Divisas menu is open.
                         requestOcrNavigation(packageName)
-                    }
-                    if (clicked) {
-                        lastActionKey = actionKey
-                        lastActionScreenSignature = screenSignature
-                        lastClickedTarget = actionTarget
-                        lastNavigationClickAt = System.currentTimeMillis()
-                        if (restartPending && actionTarget == "Divisas") {
-                            restartPending = false
+                    } else {
+                        val clicked = clickUniqueExactLabel(root, actionTarget)
+                        if (clicked) {
+                            lastActionKey = actionKey
+                            lastActionScreenSignature = screenSignature
+                            lastClickedTarget = actionTarget
+                            lastNavigationClickAt = System.currentTimeMillis()
+                            if (restartPending && actionTarget == "Divisas") {
+                                restartPending = false
+                            }
                         }
                     }
                 }
