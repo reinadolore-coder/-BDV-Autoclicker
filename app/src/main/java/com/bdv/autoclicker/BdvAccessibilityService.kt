@@ -429,8 +429,8 @@ class BdvAccessibilityService : AccessibilityService() {
                 hasDivisas && !lastClickedTarget.equals("Divisas", ignoreCase = true) -> "Divisas"
                 // The Divisas menu is now open: select Compra on the next event.
                 lastClickedTarget.equals("Divisas", ignoreCase = true) && hasCompra -> "Compra"
-                // Fallback only when BDV omits the Divisas label entirely.
-                !hasDivisas && hasCompra -> "Compra"
+                // Never skip Divisas just because Android exposes only Compra.
+                // Wait for OCR to confirm Divisas and dispatch its tap first.
                 // Never auto-press a generic Continue control: on an unknown
                 // BDV layout it could advance into a financial authorization.
                 else -> null
@@ -647,8 +647,17 @@ class BdvAccessibilityService : AccessibilityService() {
                                             it.text.trim().startsWith("Cuenta destino", true)
                                     }
                                     if (allowNavigationTaps && !ocrShowsPurchaseForm) {
-                                        val divisas = lines.filter { it.text.trim().equals("Divisas", true) }
-                                        val compra = lines.filter { it.text.trim().equals("Compra", true) }
+                                        fun normalizedNavigationLabel(value: String): String =
+                                            value.trim()
+                                                .replace(Regex("""\\s+"""), " ")
+                                                .trimEnd(':', '.', ',', ';')
+                                                .lowercase()
+                                        val divisas = lines.filter {
+                                            normalizedNavigationLabel(it.text) == "divisas"
+                                        }
+                                        val compra = lines.filter {
+                                            normalizedNavigationLabel(it.text) == "compra"
+                                        }
                                         if (divisas.size == 1 &&
                                             !lastClickedTarget.equals("Divisas", ignoreCase = true)) {
                                             // Divisas always comes first, even when OCR also sees Compra.
