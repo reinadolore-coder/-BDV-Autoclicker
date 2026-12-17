@@ -227,10 +227,21 @@ class BdvAccessibilityService : AccessibilityService() {
         // Fallback for BDV screens rendered as a canvas/WebView whose controls
         // are absent from Android's accessibility tree. OCR stays on-device;
         // it only looks for the two navigation labels and never taps a purchase.
-        val hasNavigationLabel = labels.any {
-            it.trim().equals("Divisas", true) || it.trim().equals("Compra", true)
+        val hasDivisasAccessibilityLabel = labels.any {
+            it.trim().equals("Divisas", true)
         }
-        if (!hasNavigationLabel && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val hasCompraAccessibilityLabel = labels.any {
+            it.trim().equals("Compra", true)
+        }
+        // If BDV exposes Divisas but omits Compra from its accessibility tree
+        // after the first tap, OCR must still inspect the screen. Otherwise the
+        // service sees Divisas forever and never discovers the Compra option.
+        val menuMayBeCanvasOnly = hasDivisasAccessibilityLabel &&
+            lastClickedTarget.equals("Divisas", ignoreCase = true) &&
+            !hasCompraAccessibilityLabel
+        val noNavigationLabels = !hasDivisasAccessibilityLabel && !hasCompraAccessibilityLabel
+        if ((noNavigationLabels || menuMayBeCanvasOnly) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             requestOcrNavigation(packageName)
         }
         if (lastClickedTarget.isNotBlank() &&
