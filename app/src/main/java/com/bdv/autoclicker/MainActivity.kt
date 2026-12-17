@@ -321,6 +321,7 @@ class MainActivity : Activity() {
         getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
             .remove("limit_text")
             .remove("limit_usd")
+            .putLong("session_token", getSharedPreferences("bdv_state", MODE_PRIVATE).getLong("session_token", 0L) + 1L)
             .putBoolean("probe_submitted", false)
             .putBoolean("origin_account_selected", false)
             .putBoolean("destination_account_selected", false)
