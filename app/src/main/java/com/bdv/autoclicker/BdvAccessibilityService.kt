@@ -327,6 +327,11 @@ class BdvAccessibilityService : AccessibilityService() {
                 if (actionTarget != lastClickedTarget &&
                     (actionKey != lastActionKey || screenSignature != lastActionScreenSignature)) {
                     val clicked = clickUniqueExactLabel(root, actionTarget)
+                    if (!clicked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        // Accessibility exposed the label but not a usable
+                        // clickable control; let local OCR locate its visible bounds.
+                        requestOcrNavigation(packageName)
+                    }
                     if (clicked) {
                         lastActionKey = actionKey
                         lastActionScreenSignature = screenSignature
