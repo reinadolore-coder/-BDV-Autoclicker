@@ -308,7 +308,10 @@ class BdvAccessibilityService : AccessibilityService() {
             lastActionScreenSignature = ""
             lastFilledFieldKey = ""
             lastClickedTarget = ""
-            Toast.makeText(this, "Mecanismo cerrado. Reiniciando el recorrido desde Divisas cuando BDV lo permita.", Toast.LENGTH_LONG).show()
+            // El mecanismo cerró: el máximo anterior ya caducó. No volver a
+            // lanzar la prueba de 500; esperar el nuevo límite que muestre BDV.
+            flowResetForNewLimit(prefs)
+            Toast.makeText(this, "Mecanismo cerrado. Descartando el límite anterior; consultaré el nuevo monto al reabrir Compra.", Toast.LENGTH_LONG).show()
         }
         if (mechanismClosed) {
             // Close only the exact, unique acknowledgement of this notice.
@@ -586,6 +589,23 @@ class BdvAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * Invalida el máximo de la apertura anterior. probe_submitted=true evita
+     * que el flujo vuelva a enviar 500 USD; la siguiente cifra válida debe
+     * venir de la nueva lectura de "Monto máximo" publicada por BDV.
+     */
+    private fun flowResetForNewLimit(prefs: android.content.SharedPreferences) {
+        prefs.edit()
+            .remove("limit_text")
+            .remove("limit_usd")
+            .putBoolean("probe_submitted", true)
+            .putBoolean("limit_retry_pending", false)
+            .putBoolean("limit_back_sent", false)
+            .putBoolean("final_amount_submitted", false)
+            .putBoolean("new_limit_required", true)
+            .apply()
+    }
+
     private fun startContinueRetry(expectedPackage: String) {
         if (continueRetryLoopActive) return
         continueRetryLoopActive = true
@@ -733,6 +753,22 @@ class BdvAccessibilityService : AccessibilityService() {
                                     }
                                     val lines = result.textBlocks.flatMap { it.lines }
                                     val ocrMessage = result.text.lowercase()
+                                    if (ocrMessage.contains("mecanismo cerrado")) {
+                                        if (!restartPending) {
+                                            restartPending = true
+                                            lastActionKey = ""
+                                            lastActionScreenSignature = ""
+                                            lastFilledFieldKey = ""
+                                            lastClickedTarget = ""
+                                            flowResetForNewLimit(prefs)
+                                            Toast.makeText(this@BdvAccessibilityService,
+                                                "Mecanismo cerrado. Descartando el límite anterior; esperando el nuevo máximo de BDV.",
+                                                Toast.LENGTH_LONG).show()
+                                        }
+                                        // No navegar desde un mensaje OCR: esperar a que
+                                        // BDV exponga el menú y su control de cierre.
+                                        return@addOnSuccessListener
+                                    }
                                     if (ocrMessage.contains("error inesperado") ||
                                         ocrMessage.contains("error interno") ||
                                         ocrMessage.contains("ocurrio un error") ||
@@ -924,6 +960,7 @@ class BdvAccessibilityService : AccessibilityService() {
                     .putString("last_service_status", "OCR identificó $target y Android aceptó el toque. Verificando navegación.")
                     .apply()
                 if (target == "Divisas") {
+                    if (restartPending) restartPending = false
                     // A successful dispatch is not proof that BDV opened the menu.
                     // If no accessibility event follows, inspect again and retry
                     // the exact visible label rather than leaving START stuck.
