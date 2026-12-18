@@ -62,7 +62,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            setPadding(dp(10), dp(7), dp(10), dp(10))
+            setPadding(dp(7), dp(5), dp(7), dp(7))
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -70,7 +70,7 @@ class MainActivity : Activity() {
 
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(13), dp(10), dp(13), dp(10))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
             background = rounded(intArrayOf(navy, Color.rgb(35, 53, 75)), 20)
         }
         hero.addView(text("BDV  •  ASISTENTE", 13f, Color.rgb(177, 216, 255), true))
@@ -80,13 +80,13 @@ class MainActivity : Activity() {
         hero.addView(text("Calcula tu compra con la tasa del día.", 12f, Color.rgb(224, 235, 250), false))
         content.addView(hero, fullWidth())
 
-        content.addView(space(5))
+        content.addView(space(3))
         val rateCard = card()
         rateCard.addView(sectionTitle("TASA BCV DEL DÍA", "Actualización diaria"))
         bcvRate = EditText(this).apply {
             hint = "Esperando tasa de hoy…"
             inputType = 8194
-            textSize = 17f
+            textSize = 15f
             setTextColor(ink)
             setHintTextColor(Color.LTGRAY)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -108,7 +108,7 @@ class MainActivity : Activity() {
         amount = EditText(this).apply {
             hint = "El bot determina el monto según el máximo de BDV"
             inputType = 8194
-            textSize = 18f
+            textSize = 15f
             setTextColor(ink)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setSingleLine(true)
@@ -182,7 +182,7 @@ class MainActivity : Activity() {
         content.addView(space(5))
         val totalCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(11), dp(9), dp(11), dp(9))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
             background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 20, Color.rgb(226, 234, 244))
         }
         totalCard.addView(text("TOTAL ESTIMADO", 11f, muted, true))
@@ -236,7 +236,7 @@ class MainActivity : Activity() {
             setPadding(dp(4), dp(6), dp(4), dp(6))
         }
         content.addView(automationStatus, fullWidth())
-        content.addView(space(8))
+        content.addView(space(4))
         val note = text(
             "USO SEGURO  ·  La app observa etiquetas visibles no editables. No lee claves, PIN, OTP ni datos biométricos; tampoco pulsa confirmar ni ejecuta compras. La huella y la confirmación permanecen bajo tu control. La tasa se consulta a través de BCV Today, un servicio independiente y no una API oficial del BCV.",
             10f, muted, false
@@ -253,7 +253,7 @@ class MainActivity : Activity() {
 
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(11), dp(9), dp(11), dp(9))
+        setPadding(dp(8), dp(6), dp(8), dp(6))
         background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 20, Color.rgb(226, 234, 244))
     }
 
@@ -269,7 +269,7 @@ class MainActivity : Activity() {
 
     private fun text(value: String, size: Float, color: Int, bold: Boolean) = TextView(this).apply {
         text = value
-        textSize = size
+        textSize = size * 0.90f
         setTextColor(color)
         typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
         setLineSpacing(dp(2).toFloat(), 1f)
@@ -278,7 +278,7 @@ class MainActivity : Activity() {
     private fun actionButton(label: String, color: Int, action: () -> Unit) = Button(this).apply {
         text = label
         isAllCaps = false
-        textSize = 12f
+        textSize = 11f
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         setTextColor(Color.WHITE)
         background = rounded(intArrayOf(color, color), 14)
