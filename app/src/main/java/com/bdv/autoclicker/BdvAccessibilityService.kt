@@ -252,6 +252,25 @@ class BdvAccessibilityService : AccessibilityService() {
         collect(root)
         val joined = labels.joinToString(" ").lowercase()
 
+        // Read only the visible, non-editable "Saldo disponible" labels from BDV.
+        // Keep the two currencies separate and never inspect editable account fields.
+        val visibleBalances = labels.map { it.trim().replace(Regex("""\\s+"""), " ") }
+            .filter { it.contains("saldo disponible", ignoreCase = true) }
+        val vesBalance = visibleBalances.firstOrNull {
+            it.contains("Bs", ignoreCase = true) || it.contains("bolívar", ignoreCase = true) ||
+                it.contains("bolivar", ignoreCase = true)
+        }
+        val usdBalance = visibleBalances.firstOrNull {
+            it.contains("$") || it.contains("USD", ignoreCase = true) ||
+                it.contains("dólar", ignoreCase = true) || it.contains("dolar", ignoreCase = true)
+        }
+        if (vesBalance != null || usdBalance != null) {
+            val edit = prefs.edit()
+            if (vesBalance != null) edit.putString("visible_balance_ves", vesBalance)
+            if (usdBalance != null) edit.putString("visible_balance_usd", usdBalance)
+            edit.apply()
+        }
+
         // Fallback for BDV screens rendered as a canvas/WebView whose controls
         // are absent from Android's accessibility tree. OCR stays on-device;
         // it only looks for the two navigation labels and never taps a purchase.
