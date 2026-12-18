@@ -64,6 +64,8 @@ class BdvAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        // La versión anterior dejaba el botón superpuesto incluso al volver al asistente.
+        removeFloatingStartButton()
     }
 
     private fun showFloatingStartButton() {
