@@ -614,7 +614,10 @@ class BdvAccessibilityService : AccessibilityService() {
             }
             collectFormLabels(root)
 
-            val purchaseFormVisible = visibleLabels.any {
+            // Require the editable, uniquely labelled amount field as well:
+            // never reuse this retry loop on a later review/approval screen.
+            val amountField = findUniquelyLabelledAmountField(root)
+            val purchaseFormVisible = amountField != null && visibleLabels.any {
                 val label = it.trim().trimEnd(':')
                 label.equals("Monto", true) ||
                     label.equals("Cuenta a debitar", true) ||
