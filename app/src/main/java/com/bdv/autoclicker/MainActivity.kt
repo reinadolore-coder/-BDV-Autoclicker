@@ -35,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var rateStatus: TextView
     private lateinit var limitStatus: TextView
     private lateinit var automationStatus: TextView
+    private lateinit var balancesStatus: TextView
     private lateinit var calculateButton: Button
     private var detectedLimitUsd: Double? = null
     private var rateVerifiedToday = false
@@ -178,7 +179,7 @@ class MainActivity : Activity() {
         })
         accountCard.addView(destinationAccount, fullWidth())
         content.addView(accountCard, fullWidth())
-        val balancesStatus = text(
+        balancesStatus = text(
             "Saldos BDV: esperando los saldos disponibles de ambas cuentas…",
             12f, muted, false
         ).apply { setPadding(dp(5), dp(4), dp(5), dp(4)) }
