@@ -727,6 +727,13 @@ class BdvAccessibilityService : AccessibilityService() {
                                             !lastClickedTarget.equals("Compra", ignoreCase = true)) {
                                             // Divisas was tapped and the menu now exposes Compra.
                                             dispatchOcrTap(compra.first().boundingBox, "Compra", bitmap.width, bitmap.height)
+                                        } else if (divisas.size == 1 &&
+                                            lastClickedTarget.equals("Divisas", ignoreCase = true) &&
+                                            compra.isEmpty()) {
+                                            // Android accepted the first gesture, but the BDV menu did not advance.
+                                            // Retry the visible Divisas target instead of treating gesture acceptance
+                                            // as proof that navigation succeeded.
+                                            dispatchOcrTap(divisas.first().boundingBox, "Divisas", bitmap.width, bitmap.height)
                                         } else if (divisas.isEmpty() && compra.isEmpty()) {
                                             lastOcrTapTarget = ""
                                             prefs.edit().putString(
@@ -841,8 +848,22 @@ class BdvAccessibilityService : AccessibilityService() {
                 lastClickedTarget = target
                 lastNavigationClickAt = lastOcrTapAt
                 getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
-                    .putString("last_service_status", "OCR identificó $target y Android aceptó el toque. Esperando cambio de pantalla.")
+                    .putString("last_service_status", "OCR identificó $target y Android aceptó el toque. Verificando navegación.")
                     .apply()
+                if (target == "Divisas") {
+                    // A successful dispatch is not proof that BDV opened the menu.
+                    // If no accessibility event follows, inspect again and retry
+                    // the exact visible label rather than leaving START stuck.
+                    mainHandler.postDelayed({
+                        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+                        val activePackage = rootInActiveWindow?.packageName?.toString()
+                        if (prefs.getBoolean("automation_active", false) &&
+                            lastClickedTarget.equals("Divisas", ignoreCase = true) &&
+                            isExpectedBdvWindow(activePackage, prefs.getString("bdv_package", "").orEmpty())) {
+                            prefs.getString("bdv_package", null)?.let { requestOcrNavigation(it) }
+                        }
+                    }, 3200L)
+                }
             }
 
             override fun onCancelled(gestureDescription: GestureDescription?) {
