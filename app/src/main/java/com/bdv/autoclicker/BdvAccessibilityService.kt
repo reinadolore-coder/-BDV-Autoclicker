@@ -254,7 +254,7 @@ class BdvAccessibilityService : AccessibilityService() {
 
         // Read only the visible, non-editable "Saldo disponible" labels from BDV.
         // Keep the two currencies separate and never inspect editable account fields.
-        val visibleBalances = labels.map { it.trim().replace(Regex("""\\s+"""), " ") }
+        val visibleBalances = labels.map { it.trim().replace(Regex("""\s+"""), " ") }
             .filter { it.contains("saldo disponible", ignoreCase = true) }
         val vesBalance = visibleBalances.firstOrNull {
             it.contains("Bs", ignoreCase = true) || it.contains("bolívar", ignoreCase = true) ||
