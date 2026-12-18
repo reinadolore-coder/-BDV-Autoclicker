@@ -228,7 +228,7 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             } else {
                 prefs.edit().putBoolean("start_pending_accessibility", false)
-                    .putBoolean("automation_active", true).apply()
+                    .putBoolean("automation_active", false).apply()
                 launchBdv()
             }
         }, fullWidth())
@@ -334,6 +334,7 @@ class MainActivity : Activity() {
             .remove("limit_usd")
             .putLong("session_token", getSharedPreferences("bdv_state", MODE_PRIVATE).getLong("session_token", 0L) + 1L)
             .putBoolean("probe_submitted", false)
+            .putBoolean("automation_active", false)
             .putBoolean("origin_account_selected", false)
             .putBoolean("destination_account_selected", false)
             .putBoolean("limit_retry_pending", false)
