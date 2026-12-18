@@ -64,7 +64,6 @@ class BdvAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        showFloatingStartButton()
     }
 
     private fun showFloatingStartButton() {
@@ -169,6 +168,10 @@ class BdvAccessibilityService : AccessibilityService() {
              event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED)) return
 
         val packageName = event.packageName?.toString() ?: return
+        if (packageName == this.packageName) {
+            removeFloatingStartButton()
+            return
+        }
 
         // The launcher stores the exact package it opened. Prefer that identity
         // over guessing from a package-name substring (BDV may use a wrapper).
@@ -196,6 +199,7 @@ class BdvAccessibilityService : AccessibilityService() {
         if (!matchesConfiguredPackage && !matchesLegacyName) return
 
         // The service only acts after the user explicitly presses START.
+        showFloatingStartButton()
         updateFloatingButton()
         if (!prefs.getBoolean("automation_active", false)) return
 
