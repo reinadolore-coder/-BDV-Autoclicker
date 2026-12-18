@@ -62,7 +62,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            setPadding(dp(7), dp(5), dp(7), dp(7))
+            setPadding(dp(5), dp(3), dp(5), dp(5))
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -70,11 +70,11 @@ class MainActivity : Activity() {
 
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            setPadding(dp(8), dp(5), dp(8), dp(5))
             background = rounded(intArrayOf(navy, Color.rgb(35, 53, 75)), 20)
         }
         hero.addView(text("BDV  •  ASISTENTE", 13f, Color.rgb(177, 216, 255), true))
-        hero.addView(text("Compra de divisas", 21f, Color.WHITE, true).apply {
+        hero.addView(text("Compra de divisas", 18f, Color.WHITE, true).apply {
             setPadding(0, dp(4), 0, dp(2))
         })
         hero.addView(text("Calcula tu compra con la tasa del día.", 12f, Color.rgb(224, 235, 250), false))
@@ -86,7 +86,7 @@ class MainActivity : Activity() {
         bcvRate = EditText(this).apply {
             hint = "Esperando tasa de hoy…"
             inputType = 8194
-            textSize = 15f
+            textSize = 12f
             setTextColor(ink)
             setHintTextColor(Color.LTGRAY)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -182,7 +182,7 @@ class MainActivity : Activity() {
         content.addView(space(5))
         val totalCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setPadding(dp(6), dp(4), dp(6), dp(4))
             background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 20, Color.rgb(226, 234, 244))
         }
         totalCard.addView(text("TOTAL ESTIMADO", 11f, muted, true))
@@ -253,7 +253,7 @@ class MainActivity : Activity() {
 
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(8), dp(6), dp(8), dp(6))
+        setPadding(dp(6), dp(4), dp(6), dp(4))
         background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 20, Color.rgb(226, 234, 244))
     }
 
@@ -269,7 +269,7 @@ class MainActivity : Activity() {
 
     private fun text(value: String, size: Float, color: Int, bold: Boolean) = TextView(this).apply {
         text = value
-        textSize = size * 0.90f
+        textSize = size * 0.76f
         setTextColor(color)
         typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
         setLineSpacing(dp(2).toFloat(), 1f)
@@ -278,7 +278,7 @@ class MainActivity : Activity() {
     private fun actionButton(label: String, color: Int, action: () -> Unit) = Button(this).apply {
         text = label
         isAllCaps = false
-        textSize = 11f
+        textSize = 10f
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         setTextColor(Color.WHITE)
         background = rounded(intArrayOf(color, color), 14)
