@@ -199,8 +199,7 @@ class BdvAccessibilityService : AccessibilityService() {
         if (!matchesConfiguredPackage && !matchesLegacyName) return
 
         // The service only acts after the user explicitly presses START.
-        showFloatingStartButton()
-        updateFloatingButton()
+        // No se muestra un botón flotante: no debe tapar el contenido de BDV ni de la app asistente.
         if (!prefs.getBoolean("automation_active", false)) return
 
         // Accessibility clicks cannot work reliably while Android is locked or
@@ -626,7 +625,7 @@ class BdvAccessibilityService : AccessibilityService() {
 
     private fun requestOcrNavigation(expectedPackage: String, allowNavigationTaps: Boolean = true) {
         val now = System.currentTimeMillis()
-        if (ocrInFlight || now - lastOcrTapAt < 900 || now - lastScreenshotRequestAt < 1250) return
+        if (ocrInFlight || now - lastOcrTapAt < 900 || now - lastScreenshotRequestAt < 2600) return
         lastScreenshotRequestAt = now
         ocrInFlight = true
         try {
@@ -751,7 +750,7 @@ class BdvAccessibilityService : AccessibilityService() {
                     if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
                         prefs.edit().putString(
                             "last_service_status",
-                            "OCR: Android pidió espaciar las capturas; reintentando automáticamente."
+                            "Android limitó la frecuencia de captura (código 3). Reintentando en 2,8 segundos; no se abandona la navegación."
                         ).apply()
                         mainHandler.postDelayed({
                             val activePackage = rootInActiveWindow?.packageName?.toString()
@@ -759,7 +758,7 @@ class BdvAccessibilityService : AccessibilityService() {
                                 activePackage.equals(expectedPackage, ignoreCase = true)) {
                                 requestOcrNavigation(expectedPackage, allowNavigationTaps)
                             }
-                        }, 1350L)
+                        }, 2800L)
                     } else {
                         val reason = when (errorCode) {
                             ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR -> "error interno de Android"
@@ -769,7 +768,7 @@ class BdvAccessibilityService : AccessibilityService() {
                         }
                         prefs.edit().putString(
                             "last_service_status",
-                            "No se pudo capturar la pantalla ($reason); probando etiquetas accesibles."
+                            "Captura OCR no disponible ($reason); buscando controles accesibles exactos."
                         ).apply()
                         fallbackAccessibilityNavigation(expectedPackage, allowNavigationTaps)
                     }
