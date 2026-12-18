@@ -782,7 +782,7 @@ class BdvAccessibilityService : AccessibilityService() {
                         mainHandler.postDelayed({
                             val activePackage = rootInActiveWindow?.packageName?.toString()
                             if (prefs.getBoolean("automation_active", false) &&
-                                activePackage.equals(expectedPackage, ignoreCase = true)) {
+                                isExpectedBdvWindow(activePackage, expectedPackage)) {
                                 requestOcrNavigation(expectedPackage, allowNavigationTaps)
                             }
                         }, 2800L)
