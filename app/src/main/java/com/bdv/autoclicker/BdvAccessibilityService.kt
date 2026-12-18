@@ -55,6 +55,7 @@ class BdvAccessibilityService : AccessibilityService() {
     private var ocrInFlight = false
     private var lastOcrTapTarget = ""
     private var lastOcrTapAt = 0L
+    private var lastScreenshotRequestAt = 0L
     private var lastNavigationClickAt = 0L
     private var lastSessionToken = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -620,7 +621,9 @@ class BdvAccessibilityService : AccessibilityService() {
     }
 
     private fun requestOcrNavigation(expectedPackage: String, allowNavigationTaps: Boolean = true) {
-        if (ocrInFlight || System.currentTimeMillis() - lastOcrTapAt < 900) return
+        val now = System.currentTimeMillis()
+        if (ocrInFlight || now - lastOcrTapAt < 900 || now - lastScreenshotRequestAt < 1250) return
+        lastScreenshotRequestAt = now
         ocrInFlight = true
         try {
             takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
@@ -740,10 +743,32 @@ class BdvAccessibilityService : AccessibilityService() {
 
                 override fun onFailure(errorCode: Int) {
                     ocrInFlight = false
-                    getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
-                        .putString("last_service_status", "Android bloqueó la captura OCR (código $errorCode); intentando clic accesible exacto.")
-                        .apply()
-                    fallbackAccessibilityNavigation(expectedPackage, allowNavigationTaps)
+                    val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+                    if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                        prefs.edit().putString(
+                            "last_service_status",
+                            "OCR: Android pidió espaciar las capturas; reintentando automáticamente."
+                        ).apply()
+                        mainHandler.postDelayed({
+                            val activePackage = rootInActiveWindow?.packageName?.toString()
+                            if (prefs.getBoolean("automation_active", false) &&
+                                activePackage.equals(expectedPackage, ignoreCase = true)) {
+                                requestOcrNavigation(expectedPackage, allowNavigationTaps)
+                            }
+                        }, 1350L)
+                    } else {
+                        val reason = when (errorCode) {
+                            ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR -> "error interno de Android"
+                            ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS -> "servicio sin permiso de captura"
+                            ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY -> "pantalla no válida"
+                            else -> "error $errorCode"
+                        }
+                        prefs.edit().putString(
+                            "last_service_status",
+                            "No se pudo capturar la pantalla ($reason); probando etiquetas accesibles."
+                        ).apply()
+                        fallbackAccessibilityNavigation(expectedPackage, allowNavigationTaps)
+                    }
                 }
             })
         } catch (e: Exception) {
