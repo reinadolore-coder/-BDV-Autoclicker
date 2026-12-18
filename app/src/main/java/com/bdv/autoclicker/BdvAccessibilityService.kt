@@ -583,6 +583,13 @@ class BdvAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun isExpectedBdvWindow(activePackage: String?, expectedPackage: String): Boolean {
+        if (activePackage.isNullOrBlank()) return false
+        return activePackage.equals(expectedPackage, ignoreCase = true) ||
+            activePackage.contains("bdv", ignoreCase = true) ||
+            activePackage.contains("venezuela", ignoreCase = true)
+    }
+
     // If Android refuses the screenshot/OCR path, fall back to an exact,
     // unique Accessibility click. Never choose Compra until Divisas was
     // positively selected, and never act on a purchase form.
@@ -591,7 +598,7 @@ class BdvAccessibilityService : AccessibilityService() {
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         if (!prefs.getBoolean("automation_active", false)) return
         val root = rootInActiveWindow ?: return
-        if (!rootInActiveWindow?.packageName?.toString().equals(expectedPackage, true)) return
+        if (!isExpectedBdvWindow(rootInActiveWindow?.packageName?.toString(), expectedPackage)) return
         val labels = mutableListOf<String>()
         fun collect(node: AccessibilityNodeInfo?) {
             if (node == null || labels.size >= 160) return
@@ -653,7 +660,7 @@ class BdvAccessibilityService : AccessibilityService() {
                                     // OCR is asynchronous. Never dispatch a delayed tap if the
                                     // user paused the bot or left the configured BDV app meanwhile.
                                     if (!prefs.getBoolean("automation_active", false) ||
-                                        !activePackage.equals(expectedPackage, ignoreCase = true)) {
+                                        !isExpectedBdvWindow(activePackage, expectedPackage)) {
                                         prefs.edit().putString(
                                             "last_service_status",
                                             "Toque OCR cancelado: BDV ya no está al frente o el bot está pausado."
@@ -722,6 +729,17 @@ class BdvAccessibilityService : AccessibilityService() {
                                             dispatchOcrTap(compra.first().boundingBox, "Compra", bitmap.width, bitmap.height)
                                         } else if (divisas.isEmpty() && compra.isEmpty()) {
                                             lastOcrTapTarget = ""
+                                            prefs.edit().putString(
+                                                "last_service_status",
+                                                "OCR tomó la pantalla, pero no reconoció Divisas ni Compra; reintentando navegación."
+                                            ).apply()
+                                            mainHandler.postDelayed({
+                                                val currentPackage = rootInActiveWindow?.packageName?.toString()
+                                                if (prefs.getBoolean("automation_active", false) &&
+                                                    isExpectedBdvWindow(currentPackage, expectedPackage)) {
+                                                    requestOcrNavigation(expectedPackage, allowNavigationTaps)
+                                                }
+                                            }, 2800L)
                                         }
                                     }
                                 } finally {
