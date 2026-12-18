@@ -178,6 +178,11 @@ class MainActivity : Activity() {
         })
         accountCard.addView(destinationAccount, fullWidth())
         content.addView(accountCard, fullWidth())
+        val balancesStatus = text(
+            "Saldos BDV: esperando los saldos disponibles de ambas cuentas…",
+            12f, muted, false
+        ).apply { setPadding(dp(5), dp(4), dp(5), dp(4)) }
+        content.addView(balancesStatus, fullWidth())
 
         content.addView(space(5))
         val totalCard = LinearLayout(this).apply {
@@ -309,6 +314,16 @@ class MainActivity : Activity() {
         super.onResume()
         if (::limitStatus.isInitialized) {
             readDetectedLimit()
+            if (::balancesStatus.isInitialized) {
+                val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+                val ves = prefs.getString("visible_balance_ves", null)
+                val usd = prefs.getString("visible_balance_usd", null)
+                balancesStatus.text = if (ves != null || usd != null) {
+                    listOfNotNull(ves, usd).joinToString("   ·   ")
+                } else {
+                    "Saldos BDV: esperando los saldos disponibles de ambas cuentas…"
+                }
+            }
             if (::result.isInitialized && ::amount.isInitialized && ::bcvRate.isInitialized) calculateTotal()
             if (::automationStatus.isInitialized) {
                 val status = getSharedPreferences("bdv_state", MODE_PRIVATE)
