@@ -65,8 +65,8 @@ class BdvAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        // La versión anterior dejaba el botón superpuesto incluso al volver al asistente.
-        removeFloatingStartButton()
+        // El control flotante se muestra cuando BDV pasa a primer plano.
+        // No se muestra sobre la pantalla de configuración del asistente.
     }
 
     private fun showFloatingStartButton() {
@@ -201,8 +201,12 @@ class BdvAccessibilityService : AccessibilityService() {
             packageName.contains("venezuela", ignoreCase = true)
         if (!matchesConfiguredPackage && !matchesLegacyName) return
 
-        // The service only acts after the user explicitly presses START.
-        // No se muestra un botón flotante: no debe tapar el contenido de BDV ni de la app asistente.
+        // Mostrar START/PAUSAR dentro de BDV, incluso cuando la automatización está pausada.
+        // El overlay es del propio AccessibilityService y no requiere permiso genérico de superposición.
+        showFloatingStartButton()
+        updateFloatingButton()
+
+        // La automatización solo actúa después de tocar START en el control flotante.
         if (!prefs.getBoolean("automation_active", false)) return
 
         // Accessibility clicks cannot work reliably while Android is locked or
