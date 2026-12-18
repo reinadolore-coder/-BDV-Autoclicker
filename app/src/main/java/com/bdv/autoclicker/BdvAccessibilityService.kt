@@ -46,6 +46,7 @@ class BdvAccessibilityService : AccessibilityService() {
     private var lastActionScreenSignature = ""
     private var restartPending = false
     private var unexpectedErrorActive = false
+    private var continueRetryLoopActive = false
     private var lastClickedTarget = ""
     // Desired currency is inferred from the BDV field label, never from a hardcoded account number.
     private var pendingAccountKind: String? = null
@@ -324,6 +325,8 @@ class BdvAccessibilityService : AccessibilityService() {
         // on the next accessibility event after the message disappears.
         if (unexpectedError) {
             lastClickedTarget = ""
+            // El aviso aparece sobre el mismo formulario: vigilar Continuar y pulsarlo al habilitarse.
+            startContinueRetry(packageName)
             if (!unexpectedErrorActive) {
                 unexpectedErrorActive = true
                 Toast.makeText(this, "Error inesperado detectado. Intentando cerrar el aviso y continuar…", Toast.LENGTH_LONG).show()
@@ -583,6 +586,64 @@ class BdvAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun startContinueRetry(expectedPackage: String) {
+        if (continueRetryLoopActive) return
+        continueRetryLoopActive = true
+        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+
+        fun inspectAndRetry() {
+            if (!prefs.getBoolean("automation_active", false)) {
+                continueRetryLoopActive = false
+                return
+            }
+            val root = rootInActiveWindow
+            if (root == null ||
+                !isExpectedBdvWindow(root.packageName?.toString(), expectedPackage)) {
+                continueRetryLoopActive = false
+                return
+            }
+
+            val visibleLabels = mutableListOf<String>()
+            fun collectFormLabels(node: AccessibilityNodeInfo?) {
+                if (node == null || visibleLabels.size >= 160) return
+                if (!node.isEditable) {
+                    node.text?.toString()?.takeIf { it.isNotBlank() }?.let(visibleLabels::add)
+                    node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let(visibleLabels::add)
+                }
+                for (i in 0 until node.childCount) collectFormLabels(node.getChild(i))
+            }
+            collectFormLabels(root)
+
+            val purchaseFormVisible = visibleLabels.any {
+                val label = it.trim().trimEnd(':')
+                label.equals("Monto", true) ||
+                    label.equals("Cuenta a debitar", true) ||
+                    label.equals("Cuenta destino", true) ||
+                    label.equals("Cuenta de destino", true)
+            }
+            if (!purchaseFormVisible) {
+                continueRetryLoopActive = false
+                return
+            }
+
+            val continueVisible = visibleLabels.any {
+                it.trim().trimEnd(':').equals("Continuar", true)
+            }
+            if (continueVisible && clickUniqueExactLabel(root, "Continuar")) {
+                continueRetryLoopActive = false
+                prefs.edit().putString(
+                    "last_service_status",
+                    "El botón Continuar se habilitó; toque automático ejecutado en el formulario de Compra."
+                ).apply()
+                return
+            }
+
+            mainHandler.postDelayed({ inspectAndRetry() }, 350L)
+        }
+
+        mainHandler.post { inspectAndRetry() }
+    }
+
     private fun isExpectedBdvWindow(activePackage: String?, expectedPackage: String): Boolean {
         if (activePackage.isNullOrBlank()) return false
         return activePackage.equals(expectedPackage, ignoreCase = true) ||
@@ -668,6 +729,15 @@ class BdvAccessibilityService : AccessibilityService() {
                                         return@addOnSuccessListener
                                     }
                                     val lines = result.textBlocks.flatMap { it.lines }
+                                    val ocrMessage = result.text.lowercase()
+                                    if (ocrMessage.contains("error inesperado") ||
+                                        ocrMessage.contains("error interno") ||
+                                        ocrMessage.contains("ocurrio un error") ||
+                                        ocrMessage.contains("ocurrió un error")) {
+                                        // El aviso temporal del video está sobre el formulario:
+                                        // pulsar Continuar al habilitarse, sin volver a Divisas.
+                                        startContinueRetry(expectedPackage)
+                                    }
                                     // On some BDV versions the large form is a canvas and
                                     // its maximum is invisible to AccessibilityNodeInfo.
                                     // Read the exact "Monto máximo" notice locally with OCR.
