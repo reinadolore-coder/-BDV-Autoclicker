@@ -725,24 +725,16 @@ class BdvAccessibilityService : AccessibilityService() {
                     .putString("limit_text", raw)
                     .putString("limit_usd", numericLimit.toString())
                     .apply()
-                // The maximum is revealed only after the first form is submitted.
-                // Return to that form once, replace the probe amount with the exact
-                // BDV maximum, and submit that form again. Never approve the final purchase.
-                if (!flowPrefs.getBoolean("final_amount_submitted", false) &&
-                    !flowPrefs.getBoolean("limit_back_sent", false)) {
-                    val returned = performGlobalAction(GLOBAL_ACTION_BACK)
-                    if (returned) {
-                        flowPrefs.edit().putBoolean("limit_retry_pending", true)
-                            .putBoolean("limit_back_sent", true).apply()
-                        lastFilledFieldKey = ""
-                        prefs.edit().putString("last_service_status",
-                            "Máximo BDV detectado: $raw USD. Regresando al formulario de Compra.").apply()
-                    } else {
-                        prefs.edit().putString("last_service_status",
-                            "Máximo BDV detectado: $raw USD, pero Android rechazó Atrás; se reintentará.").apply()
-                    }
-                    return
+                // El límite se consulta en este segundo formulario. No regresar
+                // al formulario inicial ni sustituir el monto elegido por la persona.
+                // Solo el aviso explícito "Mecanismo cerrado" reinicia la navegación.
+                val requestedAmount = flowPrefs.getString("target_usd", null)?.toDoubleOrNull()
+                val status = if (requestedAmount != null && requestedAmount > numericLimit + 0.000001) {
+                    "BDV muestra un máximo de $raw USD y el monto configurado es $requestedAmount USD. No se cambia el monto ni se regresa al formulario; revisa el límite y decide cómo continuar."
+                } else {
+                    "Máximo vigente de BDV detectado: $raw USD. Se conserva el monto configurado y continúa el flujo."
                 }
+                prefs.edit().putString("last_service_status", status).apply()
             }
         }
 
