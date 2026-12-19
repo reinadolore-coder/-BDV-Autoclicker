@@ -630,7 +630,10 @@ class BdvAccessibilityService : AccessibilityService() {
         val newMechanismCycle = flowPrefs.getBoolean("new_limit_required", false)
         val probeAmount = chooseProbeAmount(prefs, configuredTarget, newMechanismCycle)
         val targetForThisForm = when {
-            retryPending -> flowPrefs.getString("limit_usd", null)?.toDoubleOrNull()
+            // The BDV maximum is only an upper bound. Reuse the fully capped
+            // amount (balance + 0.5% fee + current BDV limit + user target),
+            // never the raw maximum by itself.
+            retryPending -> probeAmount
             !probeSubmitted -> probeAmount
             else -> null
         }
@@ -661,7 +664,7 @@ class BdvAccessibilityService : AccessibilityService() {
                             flowPrefs.edit().putBoolean("limit_retry_pending", false)
                                 .putBoolean("limit_back_sent", false)
                                 .putBoolean("final_amount_submitted", true).apply()
-                            Toast.makeText(this, "Monto máximo BDV colocado: $targetText USD. Revisa la pantalla final; no se confirma la compra.", Toast.LENGTH_LONG).show()
+                            Toast.makeText(this, "Monto seguro calculado con saldo y límite BDV: $targetText USD. Revisa la pantalla siguiente; no se confirma la compra.", Toast.LENGTH_LONG).show()
                         } else {
                             flowPrefs.edit().putBoolean("probe_submitted", true)
                                 .putBoolean("new_limit_required", false).apply()
