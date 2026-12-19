@@ -841,11 +841,11 @@ class BdvAccessibilityService : AccessibilityService() {
                     label.matches(Regex("""monto\s*\(usd\)""", RegexOption.IGNORE_CASE)) ||
                     label.startsWith("Monto máximo", true)
             }
-            val hasExpandedDivisasMenu = labels.any { it.trim().equals("Venta", true) } &&
-                labels.any { it.trim().equals("Retiro", true) }
+            // Solo interesa Compra después de abrir Divisas. No se exige ni
+            // se pulsa Venta/Retiro: son opciones ajenas al flujo solicitado.
             if (!isPurchaseFormScreen &&
                 lastClickedTarget.equals("Divisas", ignoreCase = true) &&
-                hasCompra && hasExpandedDivisasMenu) {
+                hasCompra) {
                 startCompraEnableWatch(packageName)
             }
             val actionTarget = when {
@@ -1127,8 +1127,10 @@ class BdvAccessibilityService : AccessibilityService() {
                 return
             }
 
-            val expandedMenu = menuLabels.contains("venta") && menuLabels.contains("retiro")
-            if (expandedMenu && unique.size == 1) {
+            // La única acción permitida aquí es Compra. La presencia de
+            // Venta/Retiro no forma parte de la condición ni genera clics.
+            val compraVisibleInBottomMenu = unique.size == 1
+            if (compraVisibleInBottomMenu) {
                 val labelNode = unique.first()
                 val bounds = android.graphics.Rect()
                 labelNode.getBoundsInScreen(bounds)
@@ -1206,7 +1208,7 @@ class BdvAccessibilityService : AccessibilityService() {
                 }
             }
 
-            if (expandedMenu && unique.size > 1) {
+            if (unique.size > 1) {
                 prefs.edit().putString("last_service_status", "BDV muestra varios rótulos Compra; no se pulsa mientras exista ambigüedad. Se seguirá vigilando.").apply()
                 retryOrRestart(root) { inspect() }
                 return
