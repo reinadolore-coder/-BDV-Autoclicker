@@ -1200,32 +1200,21 @@ class BdvAccessibilityService : AccessibilityService() {
                         return
                     }
 
-                    // Tap only the exact, unique visible Compra label when its actual
-                    // control is enabled, even if BDV marks the text child disabled.
-                    val path = Path().apply { moveTo(bounds.exactCenterX(), bounds.exactCenterY()) }
-                    val gesture = GestureDescription.Builder()
-                        .addStroke(GestureDescription.StrokeDescription(path, 0, 70))
-                        .build()
-                    val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
-                        override fun onCompleted(gestureDescription: GestureDescription?) {
-                            lastClickedTarget = "Compra"
-                            lastActionKey = "$expectedPackage:${root.windowId}:Compra"
-                            lastActionScreenSignature = "Compra"
-                            lastNavigationClickAt = System.currentTimeMillis()
-                            compraEnableWatchActive = false
-                            prefs.edit().putString("last_service_status", "Compra: ACTION_CLICK=false; clic por coordenadas completado.").apply()
-                        }
-                        override fun onCancelled(gestureDescription: GestureDescription?) {
-                            prefs.edit().putString("last_service_status", "Compra: ACTION_CLICK=false; gesto por coordenadas cancelado.").apply()
-                            retryOrRestart(root) { inspect() }
-                        }
-                    }, mainHandler)
+                    // Fail closed: if BDV does not expose a semantic clickable
+                    // control for the exact Compra label, never tap its coordinates.
+                    // Coordinate gestures previously risked activating an adjacent
+                    // bottom-navigation item on devices with shifted screen origins.
                     prefs.edit().putString(
                         "last_service_status",
-                        "Compra: ACTION_CLICK=false; dispatchGesture aceptado=$accepted."
-                    ).apply()
-                    if (accepted) return
-                    retryOrRestart(root) { inspect() }
+                        "Compra visible pero sin control accesible exacto. No se envía ningún toque; se pausa por seguridad."
+                    ).putBoolean("automation_active", false).apply()
+                    updateFloatingButton()
+                    compraEnableWatchActive = false
+                    Toast.makeText(
+                        this@BdvAccessibilityService,
+                        "Bot pausado: no se pudo identificar el botón exacto de Compra.",
+                        Toast.LENGTH_LONG
+                    ).show()
                     return
                 }
             }
