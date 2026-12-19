@@ -51,6 +51,7 @@ class BdvAccessibilityService : AccessibilityService() {
     private var lastClickedTarget = ""
     // Desired currency is inferred from the BDV field label, never from a hardcoded account number.
     private var pendingAccountKind: String? = null
+    private var pendingFormChoiceKey: String? = null
     private var lastDeviceBlockNotice = ""
     private var overlayWindowManager: WindowManager? = null
     private var floatingStartButton: Button? = null
@@ -189,6 +190,7 @@ class BdvAccessibilityService : AccessibilityService() {
         if (sessionToken != lastSessionToken) {
             lastSessionToken = sessionToken
             pendingAccountKind = null
+            pendingFormChoiceKey = null
             lastFilledFieldKey = ""
             lastActionKey = ""
             lastActionScreenSignature = ""
@@ -452,7 +454,8 @@ class BdvAccessibilityService : AccessibilityService() {
         // A disabled button remains eligible on the next content-change event.
         if (!unexpectedError && !mechanismClosed) {
             val hasDivisas = labels.any { it.trim().equals("Divisas", ignoreCase = true) }
-            val hasCompra = labels.any { it.trim().equals("Compra", ignoreCase = true) }
+            val compraLabel = labels.firstOrNull { isCompraLabel(it) }
+            val hasCompra = compraLabel != null
             val isPurchaseFormScreen = labels.any {
                 val label = it.trim().trimEnd(':')
                 label.equals("Cuenta a debitar", true) ||
@@ -475,7 +478,7 @@ class BdvAccessibilityService : AccessibilityService() {
                 // Divisas tap has been dispatched may Compra be selected.
                 hasDivisas && !lastClickedTarget.equals("Divisas", ignoreCase = true) -> "Divisas"
                 // The Divisas menu is now open: select Compra on the next event.
-                lastClickedTarget.equals("Divisas", ignoreCase = true) && hasCompra -> "Compra"
+                lastClickedTarget.equals("Divisas", ignoreCase = true) && hasCompra -> compraLabel
                 // Never skip Divisas just because Android exposes only Compra.
                 // Wait for OCR to confirm Divisas and dispatch its tap first.
                 // Never auto-press a generic Continue control: on an unknown
@@ -553,14 +556,15 @@ class BdvAccessibilityService : AccessibilityService() {
             labels.any { it.trim().trimEnd(':').matches(Regex("""monto\s*\(usd\)""", RegexOption.IGNORE_CASE)) }
         if (!amountLabelVisible) lastFilledFieldKey = ""
 
-        // First pass: 500 USD is only a probe to make BDV reveal the per-operation
-        // maximum. Second pass: use the exact maximum BDV reported (e.g. 400/300/250).
-        // A successful second Continue ends automation at the final review screen.
+        // Primera consulta prudente: 300 USD si el saldo alcanza; de lo contrario 150.
+        // El límite definitivo siempre se toma del mensaje que muestra el propio BDV.
         val retryPending = flowPrefs.getBoolean("limit_retry_pending", false)
         val probeSubmitted = flowPrefs.getBoolean("probe_submitted", false)
+        val configuredTarget = flowPrefs.getString("target_usd", null)?.toDoubleOrNull()
+        val probeAmount = chooseProbeAmount(prefs, configuredTarget)
         val targetForThisForm = when {
             retryPending -> flowPrefs.getString("limit_usd", null)?.toDoubleOrNull()
-            !probeSubmitted -> 500.0
+            !probeSubmitted -> probeAmount
             else -> null
         }
         // Account selection and amount entry can be separate BDV screens.
@@ -627,7 +631,7 @@ class BdvAccessibilityService : AccessibilityService() {
         prefs.edit()
             .remove("limit_text")
             .remove("limit_usd")
-            .putBoolean("probe_submitted", true)
+            .putBoolean("probe_submitted", false)
             .putBoolean("limit_retry_pending", false)
             .putBoolean("limit_back_sent", false)
             .putBoolean("final_amount_submitted", false)
@@ -667,11 +671,12 @@ class BdvAccessibilityService : AccessibilityService() {
                     label.equals("Destino de los fondos", true) || label.equals("Monto", true) ||
                     label.startsWith("Monto máximo", true)
             }
-            if (formVisible || labels.none { it.trim().equals("Compra", true) }) {
+            val compraLabel = labels.firstOrNull { isCompraLabel(it) }
+            if (formVisible || compraLabel == null) {
                 compraEnableWatchActive = false
                 return
             }
-            if (clickUniqueExactLabel(root, "Compra")) {
+            if (clickUniqueExactLabel(root, compraLabel)) {
                 lastClickedTarget = "Compra"
                 lastActionKey = expectedPackage + ":" + root.windowId + ":Compra"
                 lastActionScreenSignature = labels.map { it.trim().lowercase() }.distinct().sorted().joinToString("|")
@@ -745,6 +750,42 @@ class BdvAccessibilityService : AccessibilityService() {
         mainHandler.post { inspectAndRetry() }
     }
 
+    private fun isCompraLabel(value: String): Boolean {
+        val label = value.trim().trimEnd(':').replace(Regex("""\s+"""), " ")
+        return label.equals("Compra", true) || label.equals("Compra de divisas", true)
+    }
+
+    private fun chooseProbeAmount(
+        prefs: android.content.SharedPreferences,
+        configuredTarget: Double?
+    ): Double? {
+        val balanceLabel = prefs.getString("visible_balance_ves", null).orEmpty()
+        val rate = prefs.getString("bcv_rate", null)?.toDoubleOrNull()
+        val balance = Regex("""([0-9][0-9.,]*)""").find(balanceLabel)?.groupValues?.get(1)
+            ?.let { raw ->
+                val normalized = when {
+                    raw.contains(',') && raw.contains('.') -> if (raw.lastIndexOf(',') > raw.lastIndexOf('.')) raw.replace(".", "").replace(',', '.') else raw.replace(",", "")
+                    raw.contains(',') -> raw.replace(',', '.')
+                    else -> raw
+                }
+                normalized.toDoubleOrNull()
+            }
+        if (balance == null || rate == null || rate <= 0) {
+            prefs.edit().putString("last_service_status", "No puedo calcular el saldo en USD con certeza; no enviaré un importe de prueba hasta leer saldo y tasa BCV.").apply()
+            return null
+        }
+        val availableUsd = balance / rate
+        val safeProbe = when {
+            availableUsd >= 300.0 -> 300.0
+            availableUsd >= 150.0 -> 150.0
+            else -> {
+                prefs.edit().putString("last_service_status", "Saldo insuficiente para la prueba mínima de 150 USD; no se envió el formulario.").apply()
+                return null
+            }
+        }
+        return configuredTarget?.takeIf { it > 0 }?.let { minOf(it, safeProbe) } ?: safeProbe
+    }
+
     private fun isExpectedBdvWindow(activePackage: String?, expectedPackage: String): Boolean {
         if (activePackage.isNullOrBlank()) return false
         return activePackage.equals(expectedPackage, ignoreCase = true) ||
@@ -778,10 +819,11 @@ class BdvAccessibilityService : AccessibilityService() {
         }
         if (formVisible) return
         val hasDivisas = labels.any { it.trim().equals("Divisas", true) }
-        val hasCompra = labels.any { it.trim().equals("Compra", true) }
+        val compraLabel = labels.firstOrNull { isCompraLabel(it) }
+        val hasCompra = compraLabel != null
         val target = when {
             hasDivisas && !lastClickedTarget.equals("Divisas", true) -> "Divisas"
-            lastClickedTarget.equals("Divisas", true) && hasCompra -> "Compra"
+            lastClickedTarget.equals("Divisas", true) && hasCompra -> compraLabel
             else -> null
         } ?: return
         if (clickUniqueExactLabel(root, target)) {
@@ -903,7 +945,8 @@ class BdvAccessibilityService : AccessibilityService() {
                                             normalizedNavigationLabel(it.text) == "divisas"
                                         }
                                         val compra = lines.filter {
-                                            normalizedNavigationLabel(it.text) == "compra"
+                                            val line = normalizedNavigationLabel(it.text)
+                                            line == "compra" || line == "compra de divisas"
                                         }
                                         if (divisas.size == 1 &&
                                             !lastClickedTarget.equals("Divisas", ignoreCase = true)) {
