@@ -950,18 +950,20 @@ class BdvAccessibilityService : AccessibilityService() {
         val availableUsd = balance / rate
         val currentBdvLimit = prefs.getString("limit_usd", null)
             ?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
-        if (afterMechanismClosed && currentBdvLimit == null) {
-            prefs.edit().putString(
-                "last_service_status",
-                "Mecanismo cerrado: esperando leer el nuevo límite vigente de BDV. No enviaré otro monto sin ese dato."
-            ).apply()
-            return null
+        // La prueba posterior a "Mecanismo cerrado" debe ser menor que
+        // la prueba inicial. El nuevo límite todavía no existe en memoria:
+        // esta prueba controlada es precisamente la que permite que BDV lo
+        // muestre. Nunca se reutiliza el límite anterior, que fue eliminado.
+        val candidateAmounts = if (afterMechanismClosed) {
+            listOf(300.0, 250.0, 200.0, 150.0, 100.0)
+        } else {
+            listOf(500.0, 300.0, 250.0, 200.0, 150.0, 100.0)
         }
 
         // Escoger el mayor importe de prueba permitido por el saldo, siempre
         // reservando el 0,5 % de comisión. Si BDV ya mostró el límite vigente,
         // ese límite también es un tope obligatorio.
-        val balanceBasedProbe = listOf(500.0, 300.0, 250.0, 200.0, 150.0, 100.0)
+        val balanceBasedProbe = candidateAmounts
             .firstOrNull { availableUsd >= it * 1.005 }
             ?: run {
                 prefs.edit().putString(
