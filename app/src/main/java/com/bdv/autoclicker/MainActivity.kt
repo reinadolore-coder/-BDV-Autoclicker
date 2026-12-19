@@ -460,6 +460,7 @@ class MainActivity : Activity() {
 
     private fun fetchBcvRate() {
         rateVerifiedToday = false
+        getSharedPreferences("bdv_state", MODE_PRIVATE).edit().remove("bcv_rate").apply()
         rateStatus.text = "Consultando tasa publicada para hoy…"
         Thread {
             var rate: Double? = null
