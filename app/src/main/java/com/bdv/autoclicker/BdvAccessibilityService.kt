@@ -669,6 +669,7 @@ class BdvAccessibilityService : AccessibilityService() {
                             flowPrefs.edit().putBoolean("limit_retry_pending", false)
                                 .putBoolean("limit_back_sent", false)
                                 .putBoolean("final_amount_submitted", true)
+                                .putBoolean("second_opening_cycle", false)
                                 .putString("last_probe_amount_usd", targetText).apply()
                             Toast.makeText(this, "Monto seguro calculado con saldo y límite BDV: $targetText USD. Revisa la pantalla siguiente; no se confirma la compra.", Toast.LENGTH_LONG).show()
                         } else {
@@ -722,6 +723,7 @@ class BdvAccessibilityService : AccessibilityService() {
             .putBoolean("origin_account_selected", false)
             .putBoolean("destination_account_selected", false)
             .putBoolean("new_limit_required", true)
+            .putBoolean("second_opening_cycle", true)
             .apply()
         pendingAccountKind = null
         pendingFormChoiceKey = null
@@ -944,15 +946,13 @@ class BdvAccessibilityService : AccessibilityService() {
         configuredTarget: Double?,
         afterMechanismClosed: Boolean
     ): Double? {
-        // La cantidad la decide la persona desde la pantalla principal.
-        // No inferir comisión/exoneración ni sustituir el monto elegido por
-        // escalones automáticos de 500/300/250 USD.
-        val requested = configuredTarget?.takeIf { it.isFinite() && it > 0 }
-        if (requested == null) {
-            prefs.edit().putString("last_service_status",
-                "Falta indicar en BDV-Autoclicker el monto exacto en USD que deseas comprar.").apply()
-            return null
-        }
+        // Primera apertura: usar exactamente el monto indicado en la pantalla inicial.
+        // Después de "Mecanismo cerrado": consultar con 250 USD y, al leer
+        // "Monto máximo por compra", escoger 300 si máximo y saldo lo permiten;
+        // de lo contrario, 250 si ambos lo permiten.
+        val secondOpening = prefs.getBoolean("second_opening_cycle", false)
+        val currentBdvLimit = prefs.getString("limit_usd", null)
+            ?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
         val balanceLabel = prefs.getString("visible_balance_ves", null).orEmpty()
         val rate = prefs.getString("bcv_rate", null)?.toDoubleOrNull()
         val balance = Regex("""([0-9][0-9.,]*)""").find(balanceLabel)?.groupValues?.get(1)
@@ -970,20 +970,33 @@ class BdvAccessibilityService : AccessibilityService() {
             return null
         }
         val availableUsd = balance / rate
-        val currentBdvLimit = prefs.getString("limit_usd", null)
-            ?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
+        val requested = if (!secondOpening) {
+            configuredTarget?.takeIf { it.isFinite() && it > 0 } ?: run {
+                prefs.edit().putString("last_service_status",
+                    "Falta indicar el monto en USD en la pantalla inicial.").apply()
+                return null
+            }
+        } else if (currentBdvLimit == null) {
+            250.0
+        } else {
+            listOf(300.0, 250.0).firstOrNull {
+                it <= currentBdvLimit + 0.000001 && it <= availableUsd + 0.000001
+            } ?: run {
+                prefs.edit().putString("last_service_status",
+                    "El máximo por compra o el saldo no permite ni 250 USD en esta apertura. No se enviará la compra.").apply()
+                return null
+            }
+        }
         if (requested > availableUsd + 0.000001) {
             prefs.edit().putString("last_service_status",
-                "El monto elegido (${requested} USD) supera el equivalente del saldo disponible (${String.format(Locale.US, "%.2f", availableUsd)} USD). Ajusta el monto en la pantalla principal.").apply()
+                "El monto requerido (\${requested} USD) supera el equivalente del saldo disponible (\${String.format(Locale.US, "%.2f", availableUsd)} USD). No se enviará la compra.").apply()
             return null
         }
         if (currentBdvLimit != null && requested > currentBdvLimit + 0.000001) {
             prefs.edit().putString("last_service_status",
-                "El monto elegido (${requested} USD) supera el límite vigente de BDV (${currentBdvLimit} USD). Ajusta el monto en la pantalla principal.").apply()
+                "El monto requerido (\${requested} USD) supera el máximo vigente de BDV (\${currentBdvLimit} USD). No se enviará la compra.").apply()
             return null
         }
-        // La comisión la decide BDV. No sumar 0,5 %, no reservarla y no
-        // reducir silenciosamente el importe que la persona escribió.
         return requested
     }
 
