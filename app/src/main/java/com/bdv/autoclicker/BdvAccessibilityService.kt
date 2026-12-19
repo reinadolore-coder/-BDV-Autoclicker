@@ -1374,8 +1374,8 @@ class BdvAccessibilityService : AccessibilityService() {
                                     if (allowNavigationTaps && !ocrShowsPurchaseForm) {
                                         fun normalizedNavigationLabel(value: String): String =
                                             value.trim().lowercase()
-                                                .replace(Regex("""[^\\p{L}\\p{N}]+"""), " ")
-                                                .replace(Regex("""\\s+"""), " ").trim()
+                                                .replace(Regex("""[^\p{L}\p{N}]+"""), " ")
+                                                .replace(Regex("""\s+"""), " ").trim()
                                         // Match complete labels despite OCR punctuation/spacing changes.
                                         val divisas = lines.filter {
                                             val label = normalizedNavigationLabel(it.text)
