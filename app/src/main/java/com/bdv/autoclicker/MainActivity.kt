@@ -219,11 +219,27 @@ class MainActivity : Activity() {
         fun choiceRow(title: String, key: String, options: List<String>) {
             formChoiceCard.addView(text(title, 12f, Color.WHITE, true))
             val spinner = android.widget.Spinner(this).apply {
-                adapter = android.widget.ArrayAdapter(
+                adapter = object : android.widget.ArrayAdapter<String>(
                     this@MainActivity,
-                    android.R.layout.simple_spinner_dropdown_item,
+                    android.R.layout.simple_spinner_item,
                     options
-                ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+                ) {
+                    override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                        return (super.getView(position, convertView, parent) as TextView).apply {
+                            setTextColor(Color.WHITE)
+                            textSize = 13f
+                            setPadding(dp(10), dp(5), dp(10), dp(5))
+                        }
+                    }
+                    override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
+                        return (super.getDropDownView(position, convertView, parent) as TextView).apply {
+                            setTextColor(Color.WHITE)
+                            setBackgroundColor(fieldBlue)
+                            textSize = 13f
+                            setPadding(dp(12), dp(10), dp(12), dp(10))
+                        }
+                    }
+                }.also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
                 val saved = accountPrefs.getString(key, "").orEmpty()
                 val index = options.indexOfFirst { it.equals(saved, true) }
                 setSelection(if (index >= 0) index else 0)
