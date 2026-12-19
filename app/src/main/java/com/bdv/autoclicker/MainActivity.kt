@@ -280,15 +280,15 @@ class MainActivity : Activity() {
             readDetectedLimit()
             calculateTotal()
         }
-        quickActions.addView(updateLimitButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply {
+        quickActions.addView(updateLimitButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
             marginEnd = dp(6)
         })
-        quickActions.addView(calculateButton, LinearLayout.LayoutParams(0, dp(36), 1f).apply {
+        quickActions.addView(calculateButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
             marginStart = dp(6)
         })
         content.addView(quickActions, fullWidth())
         content.addView(space(5))
-        val startButton = actionButton("START  ·  ABRIR BANCO DE VENEZUELA", cyan) {
+        val startButton = actionButton("▶  INICIAR ASISTENTE BDV", cyan) {
             val configuredUsd = parseAmount(amount.text.toString())
             val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
             if (configuredUsd == null || configuredUsd <= 0) {
@@ -337,6 +337,16 @@ class MainActivity : Activity() {
             background = rounded(intArrayOf(Color.rgb(11, 34, 74), Color.rgb(11, 34, 74)), 0, Color.rgb(46, 95, 163))
         }
         bottomBar.addView(automationStatus, fullWidth())
+        startButton.apply {
+            textSize = 14f
+            letterSpacing = 0.04f
+            minHeight = dp(54)
+            elevation = dp(5).toFloat()
+            background = rounded(
+                intArrayOf(Color.rgb(14, 99, 201), Color.rgb(10, 61, 143)),
+                16, Color.rgb(255, 190, 92)
+            )
+        }
         bottomBar.addView(startButton, fullWidth())
         page.addView(bottomBar, fullWidth())
         setContentView(page)
@@ -371,13 +381,24 @@ class MainActivity : Activity() {
     private fun actionButton(label: String, color: Int, action: () -> Unit) = Button(this).apply {
         text = label
         isAllCaps = false
-        textSize = 10f
+        textSize = 11f
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         setTextColor(Color.WHITE)
-        background = rounded(intArrayOf(color, color), 14)
+        val upper = when (color) {
+            amber -> Color.rgb(214, 145, 39)
+            cyan -> Color.rgb(14, 99, 201)
+            else -> Color.rgb(24, 83, 165)
+        }
+        val lower = when (color) {
+            amber -> Color.rgb(142, 82, 12)
+            cyan -> Color.rgb(7, 48, 112)
+            else -> Color.rgb(8, 40, 94)
+        }
+        background = rounded(intArrayOf(upper, lower), 14, Color.rgb(75, 125, 190))
         stateListAnimator = null
-        minHeight = dp(36)
-        setPadding(dp(7), dp(2), dp(7), dp(2))
+        minHeight = dp(44)
+        elevation = dp(2).toFloat()
+        setPadding(dp(10), dp(4), dp(10), dp(4))
         setOnClickListener { action() }
     }
 
