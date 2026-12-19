@@ -617,13 +617,13 @@ class BdvAccessibilityService : AccessibilityService() {
             labels.any { it.trim().trimEnd(':').matches(Regex("""monto\s*\(usd\)""", RegexOption.IGNORE_CASE)) }
         if (!amountLabelVisible) lastFilledFieldKey = ""
 
-        // Primera apertura: intentar 500 USD si el saldo cubre también la comisión.
-        // Si no alcanza, bajar a 300 o 150 USD según el saldo disponible.
-        // El límite definitivo siempre se toma del mensaje que muestra el propio BDV.
+        // Primera apertura: 500 USD si alcanza saldo + comisión.
+        // Tras "Mecanismo cerrado", calcular un importe variable con el saldo actualizado.
         val retryPending = flowPrefs.getBoolean("limit_retry_pending", false)
         val probeSubmitted = flowPrefs.getBoolean("probe_submitted", false)
         val configuredTarget = flowPrefs.getString("target_usd", null)?.toDoubleOrNull()
-        val probeAmount = chooseProbeAmount(prefs, configuredTarget)
+        val newMechanismCycle = flowPrefs.getBoolean("new_limit_required", false)
+        val probeAmount = chooseProbeAmount(prefs, configuredTarget, newMechanismCycle)
         val targetForThisForm = when {
             retryPending -> flowPrefs.getString("limit_usd", null)?.toDoubleOrNull()
             !probeSubmitted -> probeAmount
@@ -818,7 +818,8 @@ class BdvAccessibilityService : AccessibilityService() {
 
     private fun chooseProbeAmount(
         prefs: android.content.SharedPreferences,
-        configuredTarget: Double?
+        configuredTarget: Double?,
+        afterMechanismClosed: Boolean
     ): Double? {
         val balanceLabel = prefs.getString("visible_balance_ves", null).orEmpty()
         val rate = prefs.getString("bcv_rate", null)?.toDoubleOrNull()
@@ -836,14 +837,21 @@ class BdvAccessibilityService : AccessibilityService() {
             return null
         }
         val availableUsd = balance / rate
-        val safeProbe = when {
-            availableUsd >= 502.5 -> 500.0
-            availableUsd >= 301.5 -> 300.0
-            availableUsd >= 150.75 -> 150.0
-            else -> {
-                prefs.edit().putString("last_service_status", "Saldo insuficiente para la prueba mínima de 150 USD; no se envió el formulario.").apply()
+        val safeProbe = if (!afterMechanismClosed) {
+            // Primer intento de cada apertura: 500 USD + 0,5 % de comisión.
+            if (availableUsd < 502.5) {
+                prefs.edit().putString("last_service_status", "El primer intento requiere 500 USD más 0,5 % de comisión; saldo insuficiente.").apply()
                 return null
             }
+            500.0
+        } else {
+            // Después del cierre, el importe varía según el saldo actualizado.
+            listOf(300.0, 250.0, 200.0, 150.0, 100.0)
+                .firstOrNull { availableUsd >= it * 1.005 }
+                ?: run {
+                    prefs.edit().putString("last_service_status", "Saldo insuficiente para un nuevo intento después de Mecanismo cerrado.").apply()
+                    return null
+                }
         }
         return configuredTarget?.takeIf { it > 0 }?.let { minOf(it, safeProbe) } ?: safeProbe
     }
