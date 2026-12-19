@@ -487,24 +487,20 @@ class BdvAccessibilityService : AccessibilityService() {
                     .joinToString("|")
                 if (actionTarget != lastClickedTarget &&
                     (actionKey != lastActionKey || screenSignature != lastActionScreenSignature)) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        // BDV's Divisas menu can expose a clickable container
-                        // whose ACTION_CLICK succeeds without opening the menu.
-                        // Use OCR bounds to tap the visible navigation label itself.
-                        // OCR selects Divisas on the home screen and Compra once
-                        // the Divisas menu is open.
-                        requestOcrNavigation(packageName)
-                    } else {
-                        val clicked = clickUniqueExactLabel(root, actionTarget)
-                        if (clicked) {
-                            lastActionKey = actionKey
-                            lastActionScreenSignature = screenSignature
-                            lastClickedTarget = actionTarget
-                            lastNavigationClickAt = System.currentTimeMillis()
-                            if (restartPending && actionTarget == "Divisas") {
-                                restartPending = false
-                            }
+                    // Fast path: use the exact, unique accessibility control immediately.
+                    // OCR is only a fallback when BDV does not expose a safe clickable node.
+                    // This avoids waiting for screenshot throttling before the first menu tap.
+                    val clicked = clickUniqueExactLabel(root, actionTarget)
+                    if (clicked) {
+                        lastActionKey = actionKey
+                        lastActionScreenSignature = screenSignature
+                        lastClickedTarget = actionTarget
+                        lastNavigationClickAt = System.currentTimeMillis()
+                        if (restartPending && actionTarget == "Divisas") {
+                            restartPending = false
                         }
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        requestOcrNavigation(packageName)
                     }
                 }
             }
