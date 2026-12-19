@@ -42,8 +42,6 @@ class MainActivity : Activity() {
     private lateinit var limitStatus: TextView
     private lateinit var automationStatus: TextView
     private lateinit var balancesStatus: TextView
-    private lateinit var originAccountStatus: TextView
-    private lateinit var destinationAccountStatus: TextView
     private lateinit var calculateButton: Button
     private var detectedLimitUsd: Double? = null
     private var rateVerifiedToday = false
@@ -191,14 +189,10 @@ class MainActivity : Activity() {
         content.addView(space(5))
         val accountCard = card()
         accountCard.addView(sectionTitle("SALDOS Y DISPONIBILIDAD", "Importes leídos directamente de BDV"))
-        originAccountStatus = text("Bolívares: esperando lectura de BDV…", 13f, muted, false)
-        destinationAccountStatus = text("Dólares: esperando lectura de BDV…", 13f, muted, false)
-        balancesStatus = text("Disponibilidad: esperando saldos y tasa vigente.", 12f, muted, false)
-            .apply { setPadding(dp(2), dp(5), dp(2), dp(2)) }
-        accountCard.addView(originAccountStatus, fullWidth())
-        accountCard.addView(space(4))
-        accountCard.addView(destinationAccountStatus, fullWidth())
-        accountCard.addView(space(4))
+        balancesStatus = text(
+            "Bolívares: esperando lectura de BDV…\nDólares: esperando lectura de BDV…\nDisponibilidad: esperando saldos y tasa vigente.",
+            12f, muted, false
+        ).apply { setPadding(dp(2), dp(5), dp(2), dp(2)) }
         accountCard.addView(balancesStatus, fullWidth())
         content.addView(accountCard, fullWidth())
         content.addView(space(8))
@@ -418,7 +412,6 @@ class MainActivity : Activity() {
             rateHandler.postDelayed(rateRefreshTask, 15 * 60 * 1000L)
             readDetectedLimit()
             if (::balancesStatus.isInitialized) refreshBalanceSummary()
-            if (::originAccountStatus.isInitialized && ::destinationAccountStatus.isInitialized) refreshAccountSummary()
             if (::result.isInitialized && ::amount.isInitialized && ::bcvRate.isInitialized) calculateTotal()
             if (::automationStatus.isInitialized) {
                 val status = getSharedPreferences("bdv_state", MODE_PRIVATE)
@@ -433,16 +426,6 @@ class MainActivity : Activity() {
                 launchBdv()
             }
         }
-    }
-
-    private fun refreshAccountSummary() {
-        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
-        val vesBalance = prefs.getString("visible_balance_ves", null)
-        val usdBalance = prefs.getString("visible_balance_usd", null)
-        originAccountStatus.text = "Saldo Cuenta Corriente: " +
-            (vesBalance ?: "esperando lectura de BDV…")
-        destinationAccountStatus.text = "Saldo Cuenta USD: " +
-            (usdBalance ?: "esperando lectura de BDV…")
     }
 
     private fun launchBdv() {
@@ -515,38 +498,34 @@ class MainActivity : Activity() {
         val vesLabel = prefs.getString("visible_balance_ves", null)
         val usdLabel = prefs.getString("visible_balance_usd", null)
         val rate = parseAmount(bcvRate.text.toString())
-        if (vesLabel.isNullOrBlank()) {
-            balancesStatus.text = "Saldo BDV pendiente de consultar. Abre BDV para leer el saldo real."
-            return
-        }
-        val raw = Regex("""([0-9][0-9.,]*)""").find(vesLabel)?.groupValues?.get(1)
-        val balance = raw?.let { parseAmount(it) }
-        if (balance == null || balance < 0) {
-            balancesStatus.text = "Saldo BDV leído: $vesLabel. No se pudo interpretar el importe."
-            return
-        }
-        val usdCapacity = if (rate != null && rate > 0) balance / rate else null
-        val bankLimit = prefs.getString("limit_usd", null)?.toDoubleOrNull()
-            ?.takeIf { it.isFinite() && it > 0 }
-        val capacity = usdCapacity?.let { minOf(it, bankLimit ?: it) }
-        val actualUsd = usdLabel?.let { "Saldo cuenta USD: $it." } ?: ""
         val updatedAt = prefs.getLong("visible_balance_updated_at", 0L)
         val freshness = if (updatedAt > 0L) {
             "Lectura: " + java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
                 .format(java.util.Date(updatedAt)) + "."
-        } else "Lectura sin fecha registrada."
+        } else ""
+        val raw = vesLabel?.let {
+            Regex("""([0-9][0-9.,]*)""").find(it)?.groupValues?.get(1)
+        }
+        val balance = raw?.let { parseAmount(it) }
+        val usdCapacity = if (balance != null && balance >= 0 && rate != null && rate > 0)
+            balance / rate else null
+        val bankLimit = prefs.getString("limit_usd", null)?.toDoubleOrNull()
+            ?.takeIf { it.isFinite() && it > 0 }
+        val capacity = usdCapacity?.let { minOf(it, bankLimit ?: it) }
         balancesStatus.text = buildString {
-            append("Saldo en bolívares: $vesLabel. ")
-            if (actualUsd.isNotBlank()) append(actualUsd).append(" ")
-            if (usdCapacity != null) {
-                append("Equivalente aproximado: ${fmt.format(usdCapacity)} USD. ")
-                append("Puedes comprar: ${fmt.format(capacity ?: 0.0)} USD")
-                if (bankLimit != null && bankLimit < usdCapacity) append(" (limitado por el máximo BDV)")
-                append(".")
+            append("Saldo en bolívares: ").append(vesLabel ?: "pendiente de lectura").append("\\n")
+            append("Saldo en dólares: ").append(usdLabel ?: "pendiente de lectura").append("\\n")
+            append("Disponibilidad para comprar: ")
+            if (capacity != null) {
+                append(fmt.format(capacity)).append(" USD")
+                if (bankLimit != null && usdCapacity != null && bankLimit < usdCapacity)
+                    append(" (límite máximo indicado por BDV)")
+            } else if (vesLabel.isNullOrBlank()) {
+                append("pendiente de leer el saldo en bolívares")
             } else {
-                append("Falta una tasa BCV válida de hoy para calcular tu capacidad en USD.")
+                append("falta una tasa BCV válida para calcularla")
             }
-            append(" ").append(freshness)
+            if (freshness.isNotBlank()) append("\\n").append(freshness)
         }
     }
 
