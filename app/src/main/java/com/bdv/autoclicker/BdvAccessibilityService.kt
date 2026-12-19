@@ -743,7 +743,10 @@ class BdvAccessibilityService : AccessibilityService() {
         if (!unexpectedError && !mechanismClosed) {
             val configuredChoices = listOf(
                 "funds_destination" to listOf("Destino de los fondos", "Destino de fondos"),
-                "economic_activity" to listOf("Actividad Económica", "Actividad economica")
+                "economic_activity" to listOf(
+                    "Actividades económicas", "Actividades economicas",
+                    "Actividad económica", "Actividad economica"
+                )
             )
             val pendingChoice = pendingFormChoiceKey
             if (pendingChoice == null) {
