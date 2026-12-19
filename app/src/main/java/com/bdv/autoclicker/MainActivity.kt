@@ -197,25 +197,22 @@ class MainActivity : Activity() {
         accountCard.addView(destinationAccount, fullWidth())
         content.addView(accountCard, fullWidth())
 
-        // Selectores visibles en la pantalla principal, equivalentes a los
-        // desplegables de configuración. Las opciones se guardan por usuario.
+        // Dos listas preconfiguradas que corresponden exactamente a los campos
+        // del formulario grande de BDV. Se eligen aquí una sola vez y el servicio
+        // usa estos valores guardados al llegar a cada desplegable.
         val formChoiceCard = card()
         formChoiceCard.addView(sectionTitle(
             "DATOS DEL FORMULARIO BDV",
-            "Selecciona cada opción. El botón + permite añadir el texto exacto que aparezca en tu BDV."
+            "Selecciona aquí las dos opciones que el agente colocará automáticamente después de las huellas."
         ))
         fun choiceRow(title: String, key: String, options: List<String>) {
             formChoiceCard.addView(text(title, 12f, ink, true))
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
             val spinner = android.widget.Spinner(this).apply {
                 adapter = android.widget.ArrayAdapter(
                     this@MainActivity,
                     android.R.layout.simple_spinner_dropdown_item,
                     options
-                )
+                ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
                 val saved = accountPrefs.getString(key, "").orEmpty()
                 val index = options.indexOfFirst { it.equals(saved, true) }
                 setSelection(if (index >= 0) index else 0)
@@ -227,34 +224,22 @@ class MainActivity : Activity() {
                         val selected = options.getOrNull(position).orEmpty()
                         if (selected.isNotBlank() && selected != "Selecciona una opción") {
                             accountPrefs.edit().putString(key, selected).apply()
+                        } else {
+                            accountPrefs.edit().remove(key).apply()
                         }
                     }
                 })
             }
-            row.addView(spinner, LinearLayout.LayoutParams(0, dp(46), 1f))
-            row.addView(actionButton("+", Color.rgb(224, 183, 55)) {
-                val input = EditText(this).apply { hint = "Texto exacto de BDV" }
-                android.app.AlertDialog.Builder(this)
-                    .setTitle("Añadir opción")
-                    .setView(input)
-                    .setNegativeButton("Cancelar", null)
-                    .setPositiveButton("Guardar") { _, _ ->
-                        val value = input.text.toString().trim()
-                        if (value.isNotBlank()) {
-                            val updated = (options.filter { it != "Selecciona una opción" } + value).distinct()
-                            accountPrefs.edit().putString(key, value).apply()
-                            spinner.adapter = android.widget.ArrayAdapter(
-                                this@MainActivity, android.R.layout.simple_spinner_dropdown_item, updated
-                            )
-                            spinner.setSelection(updated.indexOf(value))
-                        }
-                    }.show()
-            }, LinearLayout.LayoutParams(dp(54), dp(46)).apply { marginStart = dp(7) })
-            formChoiceCard.addView(row, fullWidth())
+            formChoiceCard.addView(spinner, fullWidth())
             formChoiceCard.addView(space(5))
         }
-        choiceRow("Actividad económica", "economic_activity", listOf(
-            "Selecciona una opción", "Información y comunicación", "Actividades inmobiliarias",
+        choiceRow("Destino de los fondos", "funds_destination", listOf(
+            "Selecciona una opción", "Honorarios Profesionales", "Pago de Servicios",
+            "Ahorro", "Inventario", "Cancelación de préstamos"
+        ))
+        choiceRow("Actividades económicas", "economic_activity", listOf(
+            "Selecciona una opción", "Alojamiento y servicios de comida",
+            "Información y comunicación", "Actividades inmobiliarias",
             "Actividades financieras y de seguros", "Comercio al por mayor y al por menor"
         ))
         content.addView(formChoiceCard, fullWidth())
