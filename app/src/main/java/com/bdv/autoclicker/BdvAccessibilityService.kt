@@ -658,7 +658,8 @@ class BdvAccessibilityService : AccessibilityService() {
                                 .putBoolean("final_amount_submitted", true).apply()
                             Toast.makeText(this, "Monto máximo BDV colocado: $targetText USD. Revisa la pantalla final; no se confirma la compra.", Toast.LENGTH_LONG).show()
                         } else {
-                            flowPrefs.edit().putBoolean("probe_submitted", true).apply()
+                            flowPrefs.edit().putBoolean("probe_submitted", true)
+                                .putBoolean("new_limit_required", false).apply()
                             Toast.makeText(this, "Monto inicial enviado para consultar el máximo por operación de BDV.", Toast.LENGTH_LONG).show()
                         }
                     } else {
