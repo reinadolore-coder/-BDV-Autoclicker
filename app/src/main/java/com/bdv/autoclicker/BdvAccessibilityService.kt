@@ -548,17 +548,8 @@ class BdvAccessibilityService : AccessibilityService() {
                 val wantedKind = pendingAccountKind!!
                 val options = collectAccountOptionLabels(root, wantedKind)
                 val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
-                val configuredMatch = prefs.getString(
-                    if (wantedKind == "VES") "origin_account_match" else "destination_account_match",
-                    ""
-                ).orEmpty().trim()
-                val matchedOptions = if (configuredMatch.isBlank()) emptyList() else
-                    options.filter { it.contains(configuredMatch, ignoreCase = true) }
-                val selectedOption = when {
-                    options.size == 1 && configuredMatch.isBlank() -> options.first()
-                    matchedOptions.size == 1 -> matchedOptions.first()
-                    else -> null
-                }
+                // Seleccionar solo si BDV ofrece una única cuenta para esta moneda.
+                val selectedOption = options.singleOrNull()
                 if (selectedOption != null && clickUniqueExactLabel(root, selectedOption)) {
                     pendingAccountKind = null
                     lastClickedTarget = selectedOption
@@ -566,6 +557,7 @@ class BdvAccessibilityService : AccessibilityService() {
                     lastActionScreenSignature = ""
                     prefs.edit()
                         .putBoolean(if (wantedKind == "VES") "origin_account_selected" else "destination_account_selected", true)
+                        .putString(if (wantedKind == "VES") "selected_origin_account_label" else "selected_destination_account_label", selectedOption)
                         .putString(
                         "last_service_status",
                         if (wantedKind == "VES") "Cuenta origen seleccionada: coincidencia única." else "Cuenta destino seleccionada: coincidencia única."
@@ -579,11 +571,7 @@ class BdvAccessibilityService : AccessibilityService() {
                     // Keep the selector state while its options are still open.
                     // Clearing it here would make the next event tap the selector
                     // behind the dialog again instead of waiting for a safe match.
-                    val reason = if (configuredMatch.isBlank()) {
-                        "Hay varias cuentas. Configura el identificador de la cuenta en BDV Autoclicker; no se seleccionó ninguna."
-                    } else {
-                        "El identificador configurado no coincide con una sola cuenta visible. No se seleccionó ninguna."
-                    }
+                    val reason = "BDV muestra varias cuentas de esta moneda. No se seleccionó ninguna para evitar elegir una cuenta incorrecta."
                     prefs.edit().putString("last_service_status", reason).apply()
                     if (lastNotice != reason) {
                         lastNotice = reason
