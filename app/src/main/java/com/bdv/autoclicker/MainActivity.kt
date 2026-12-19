@@ -66,11 +66,13 @@ class MainActivity : Activity() {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(pale)
+            fitsSystemWindows = true
         }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            setPadding(dp(10), dp(14), dp(10), dp(7))
+            setPadding(dp(10), dp(6), dp(10), dp(10))
+            fitsSystemWindows = true
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -117,12 +119,13 @@ class MainActivity : Activity() {
             hint = "Ejemplo: 300 USD"
             inputType = 8194
             textSize = 16f
-            setTextColor(fieldText)
-            setHintTextColor(Color.GRAY)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(190, 205, 220))
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setSingleLine(true)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 12, Color.rgb(210, 218, 230))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, Color.rgb(46, 95, 163))
+            minHeight = dp(46)
         }
         amount.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { }
@@ -173,8 +176,11 @@ class MainActivity : Activity() {
             setSingleLine(true)
             textSize = 13f
             setTextColor(Color.WHITE)
-            setPadding(dp(9), dp(6), dp(9), dp(6))
-            background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 12, Color.rgb(210, 218, 230))
+            setHintTextColor(Color.rgb(190, 205, 220))
+            textSize = 13f
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, Color.rgb(46, 95, 163))
+            minHeight = dp(44)
             setText(accountPrefs.getString("origin_account_match", "Saldo Cuenta Corriente (01020097)").orEmpty().ifBlank { "Saldo Cuenta Corriente (01020097)" })
         }
         originAccount.addTextChangedListener(object : TextWatcher {
@@ -221,7 +227,7 @@ class MainActivity : Activity() {
                 val saved = accountPrefs.getString(key, "").orEmpty()
                 val index = options.indexOfFirst { it.equals(saved, true) }
                 setSelection(if (index >= 0) index else 0)
-                background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 12, Color.rgb(210, 218, 230))
+                background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, Color.rgb(46, 95, 163))
                 setPadding(dp(8), dp(4), dp(8), dp(4))
                 setOnItemSelectedListener(object : android.widget.AdapterView.OnItemSelectedListener {
                     override fun onNothingSelected(parent: android.widget.AdapterView<*>?) { }
@@ -333,7 +339,8 @@ class MainActivity : Activity() {
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setPadding(dp(10), dp(5), dp(10), dp(8))
+            fitsSystemWindows = true
             background = rounded(intArrayOf(Color.rgb(11, 34, 74), Color.rgb(11, 34, 74)), 0, Color.rgb(46, 95, 163))
         }
         bottomBar.addView(automationStatus, fullWidth())
@@ -366,7 +373,7 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(4))
         }
         wrap.addView(text(title, 12f, Color.rgb(255, 190, 92), true))
-        wrap.addView(text(subtitle, 10f, Color.rgb(100, 116, 139), false).apply { setPadding(0, dp(3), 0, 0) })
+        wrap.addView(text(subtitle, 10f, Color.rgb(174, 194, 222), false).apply { setPadding(0, dp(2), 0, 0) })
         return wrap
     }
 
@@ -594,8 +601,11 @@ class MainActivity : Activity() {
                 val effectiveDate = parseRateDate(date)
                 val today = LocalDate.now(ZoneId.of("America/Caracas"))
                 if (candidate == null) throw IllegalStateException("La respuesta no contiene una tasa USD válida.")
-                if (effectiveDate == null || effectiveDate != today) {
-                    throw IllegalStateException("La fuente no publicó una tasa con fecha de hoy ($today). Fecha recibida: $date.")
+                // En fines de semana y feriados se mantiene la última tasa publicada.
+                // Aceptamos solo una fecha valor reciente y siempre mostramos su fecha real.
+                val ageDays = effectiveDate?.let { java.time.temporal.ChronoUnit.DAYS.between(it, today) }
+                if (effectiveDate == null || ageDays == null || ageDays < 0 || ageDays > 3) {
+                    throw IllegalStateException("La última tasa publicada no es suficientemente reciente. Fecha recibida: $date.")
                 }
                 rate = candidate
             } catch (e: Exception) {
@@ -609,14 +619,19 @@ class MainActivity : Activity() {
                     rateVerifiedToday = true
                     getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
                         .putString("bcv_rate", rate.toString()).apply()
-                    rateStatus.text = "✓ Tasa verificada para hoy · $date · BCV Today"
+                    val today = LocalDate.now(ZoneId.of("America/Caracas"))
+                    rateStatus.text = if (parseRateDate(date) == today) {
+                        "✓ Tasa BCV vigente hoy · $date · Fuente: BCV Today"
+                    } else {
+                        "✓ Última tasa BCV publicada · Fecha valor: $date · Fuente: BCV Today"
+                    }
                     rateStatus.setTextColor(green)
                     calculateTotal()
                     if (::balancesStatus.isInitialized) refreshBalanceSummary()
                 } else {
                     bcvRate.setText("")
                     rateVerifiedToday = false
-                    rateStatus.text = "Tasa no válida para hoy: $error"
+                    rateStatus.text = "No se pudo validar la tasa vigente: $error"
                     rateStatus.setTextColor(Color.rgb(183, 75, 52))
                     result.text = "No calculamos con una tasa de otro día. Intenta actualizar más tarde."
                     if (::balancesStatus.isInitialized) refreshBalanceSummary()
@@ -629,7 +644,7 @@ class MainActivity : Activity() {
         val requested = parseAmount(amount.text.toString())
         val rate = parseAmount(bcvRate.text.toString())
         if (!rateVerifiedToday || requested == null || rate == null || requested <= 0 || rate <= 0) {
-            result.text = "Actualiza primero la tasa BCV correspondiente a hoy y revisa el monto."
+            result.text = "Actualiza la tasa BCV vigente y revisa el monto."
             return
         }
         if (requested > 500.0) {
