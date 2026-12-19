@@ -14,6 +14,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -30,6 +31,7 @@ import java.util.Locale
 
 class MainActivity : Activity() {
     private lateinit var amount: EditText
+    private lateinit var commissionCheckBox: CheckBox
     private lateinit var bcvRate: EditText
     private lateinit var result: TextView
     private lateinit var rateStatus: TextView
@@ -133,6 +135,19 @@ class MainActivity : Activity() {
         })
         amount.setText(getSharedPreferences("bdv_state", MODE_PRIVATE).getString("target_usd", "").orEmpty())
         amountCard.addView(amount, fullWidth())
+        commissionCheckBox = CheckBox(this).apply {
+            text = "Incluir comisión del 0,5 %"
+            textSize = 12f
+            setTextColor(ink)
+            isChecked = getSharedPreferences("bdv_state", MODE_PRIVATE)
+                .getBoolean("commission_enabled", false)
+            setOnCheckedChangeListener { _, checked ->
+                getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                    .putBoolean("commission_enabled", checked).apply()
+                if (::result.isInitialized && ::bcvRate.isInitialized) calculateTotal()
+            }
+        }
+        amountCard.addView(commissionCheckBox, fullWidth())
         limitStatus = text("Límite BDV pendiente: abre la pantalla de compra para detectar el monto máximo visible.", 13f, muted, false).apply {
             setPadding(0, dp(4), 0, dp(2))
         }
@@ -256,6 +271,11 @@ class MainActivity : Activity() {
             val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
             if (configuredUsd == null || configuredUsd <= 0) {
                 result.text = "Escribe primero el monto exacto en USD que deseas comprar."
+                amount.requestFocus()
+                return@actionButton
+            }
+            if (configuredUsd > 500.0) {
+                result.text = "El máximo permitido por BDV-Autoclicker es 500 USD. Reduce el monto para continuar."
                 amount.requestFocus()
                 return@actionButton
             }
@@ -561,13 +581,27 @@ class MainActivity : Activity() {
             result.text = "Actualiza primero la tasa BCV correspondiente a hoy y revisa el monto."
             return
         }
-        val effective = detectedLimitUsd?.let { minOf(requested, it) } ?: requested
-        val warning = if (detectedLimitUsd == null) {
-            "\nLímite BDV aún no detectado; se muestra tu objetivo sin validar el límite."
-        } else {
-            "\nMonto considerado: ${fmt.format(effective)} USD."
+        if (requested > 500.0) {
+            result.text = "El máximo permitido es 500 USD. El bot no enviará un monto superior."
+            return
         }
-        result.text = "Bs. ${fmt.format(effective * rate)}\nTotal base estimado, sin añadir comisión.$warning"
+        val commissionEnabled = getSharedPreferences("bdv_state", MODE_PRIVATE)
+            .getBoolean("commission_enabled", false)
+        val baseVes = requested * rate
+        val feeVes = if (commissionEnabled) baseVes * 0.005 else 0.0
+        val totalVes = baseVes + feeVes
+        val warning = when {
+            detectedLimitUsd == null -> "\nLímite BDV aún no detectado; se validará al entrar en Compra."
+            requested > detectedLimitUsd!! -> "\nEl monto supera el máximo vigente de BDV (${fmt.format(detectedLimitUsd!!)} USD); no se enviará."
+            else -> "\nMonto dentro del límite detectado de BDV."
+        }
+        result.text = buildString {
+            append("Compra: ${fmt.format(requested)} USD\\n")
+            append("Equivalente: Bs. ${fmt.format(baseVes)}\\n")
+            if (commissionEnabled) append("Comisión 0,5 %: Bs. ${fmt.format(feeVes)}\\n")
+            append("Saldo requerido: Bs. ${fmt.format(totalVes)}")
+            append(warning)
+        }
     }
 
     private fun isObserverEnabled(): Boolean {
