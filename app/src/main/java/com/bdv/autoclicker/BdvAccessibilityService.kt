@@ -547,20 +547,16 @@ class BdvAccessibilityService : AccessibilityService() {
         val hasCompraAccessibilityLabel = labels.any {
             it.trim().equals("Compra", true)
         }
-        // Detectar regreso desde Compra al menú raíz. El estado anterior no
-        // puede bloquear una nueva secuencia Divisas -> Compra.
-        val expandedDivisasMenuNow = labels.any { it.trim().equals("Venta", true) } &&
-            labels.any { it.trim().equals("Retiro", true) }
+        // Detectar el regreso al menú Divisas cuando Compra desaparece.
+        // No depender de Venta ni Retiro: el asistente nunca debe pulsarlos.
         val purchaseFormAlreadyVisible = labels.any {
             val value = it.trim().trimEnd(':')
             value.equals("Cuenta a debitar", true) || value.equals("Cuenta destino", true) ||
                 value.equals("Destino de los fondos", true) || value.equals("Monto", true) ||
                 value.startsWith("Monto máximo", true)
         }
-        // El rótulo Compra puede permanecer en la barra inferior aunque el
-        // submenú esté cerrado. Usar Venta+Retiro para saber si sigue desplegado.
         val returnedToDivisasMenu = lastClickedTarget.equals("Compra", true) &&
-            hasDivisasAccessibilityLabel && !expandedDivisasMenuNow && !purchaseFormAlreadyVisible
+            hasDivisasAccessibilityLabel && !hasCompraAccessibilityLabel && !purchaseFormAlreadyVisible
         if (returnedToDivisasMenu) {
             lastClickedTarget = ""
             lastOcrTapTarget = ""
