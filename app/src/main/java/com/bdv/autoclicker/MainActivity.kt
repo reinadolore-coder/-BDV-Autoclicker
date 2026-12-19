@@ -165,6 +165,8 @@ class MainActivity : Activity() {
         val accountCard = card()
         accountCard.addView(sectionTitle("TUS CUENTAS BDV", "Cuentas que seleccionará el asistente"))
         val accountPrefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        if (accountPrefs.getString("origin_account_match", null).isNullOrBlank()) accountPrefs.edit().putString("origin_account_match", "Saldo Cuenta Corriente (01020097)").apply()
+        if (accountPrefs.getString("destination_account_match", null).isNullOrBlank()) accountPrefs.edit().putString("destination_account_match", "Saldo Cuenta USD (01021605)").apply()
         val originAccount = EditText(this).apply {
             hint = "Saldo Cuenta Corriente (01020097)"
             setSingleLine(true)
@@ -285,7 +287,7 @@ class MainActivity : Activity() {
         })
         content.addView(quickActions, fullWidth())
         content.addView(space(5))
-        content.addView(actionButton("START  ·  ABRIR BANCO DE VENEZUELA", cyan) {
+        val startButton = actionButton("START  ·  ABRIR BANCO DE VENEZUELA", cyan) {
             val configuredUsd = parseAmount(amount.text.toString())
             val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
             if (configuredUsd == null || configuredUsd <= 0) {
@@ -313,11 +315,11 @@ class MainActivity : Activity() {
                     .putBoolean("automation_active", false).apply()
                 launchBdv()
             }
-        }, fullWidth())
+        }
         automationStatus = text("Estado del bot: esperando START.", 12f, blue, true).apply {
             setPadding(dp(4), dp(6), dp(4), dp(6))
         }
-        content.addView(automationStatus, fullWidth())
+
         content.addView(space(4))
         val note = text(
             "USO SEGURO  ·  La app observa etiquetas visibles no editables. No lee claves, PIN, OTP ni datos biométricos; tampoco pulsa confirmar ni ejecuta compras. La huella y la confirmación permanecen bajo tu control. La tasa se consulta a través de BCV Today, un servicio independiente y no una API oficial del BCV.",
@@ -328,6 +330,14 @@ class MainActivity : Activity() {
 
         scroll.addView(content)
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        val bottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(6), dp(10), dp(8))
+            background = rounded(intArrayOf(navy, navy), 0)
+        }
+        bottomBar.addView(automationStatus, fullWidth())
+        bottomBar.addView(startButton, fullWidth())
+        page.addView(bottomBar, fullWidth())
         setContentView(page)
         readDetectedLimit()
         fetchBcvRate()
