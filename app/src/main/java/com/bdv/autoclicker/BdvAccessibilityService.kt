@@ -743,7 +743,7 @@ class BdvAccessibilityService : AccessibilityService() {
                         // Compra is allowed only in the bottom navigation strip.
                         // Transaction/history rows elsewhere on the page are ignored.
                         if (!bounds.isEmpty && display.y > 0 &&
-                            bounds.centerY() >= (display.y * 0.72f).toInt()) {
+                            bounds.centerY() >= (display.y * 0.82f).toInt()) {
                             matches.add(node)
                         }
                     }
@@ -1130,10 +1130,10 @@ class BdvAccessibilityService : AccessibilityService() {
                                             val line = normalizedNavigationLabel(it.text)
                                             val box = it.boundingBox
                                             line == "compra" || line == "compra de divisas" &&
-                                                box != null && box.centerY() >= (bitmap.height * 0.72f).toInt()
+                                                box != null && box.centerY() >= (bitmap.height * 0.82f).toInt()
                                         }.filter { line ->
                                             val box = line.boundingBox
-                                            box != null && box.centerY() >= (bitmap.height * 0.72f).toInt()
+                                            box != null && box.centerY() >= (bitmap.height * 0.82f).toInt()
                                         }
                                         if (divisas.size == 1 &&
                                             !lastClickedTarget.equals("Divisas", ignoreCase = true)) {
