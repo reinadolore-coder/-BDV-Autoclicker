@@ -500,7 +500,9 @@ class BdvAccessibilityService : AccessibilityService() {
                 labels.any {
                     val l = java.text.Normalizer.normalize(it.trim().lowercase(), java.text.Normalizer.Form.NFD)
                         .replace(Regex("""\p{Mn}+"""), "")
-                    l == "iniciar sesion" || l == "ingresar" || l == "entrar" || l == "contrasena"
+                    l == "iniciar sesion" || l == "ingresar" || l == "entrar" || l == "contrasena" ||
+                        l == "usuario" || l == "clave" || l == "olvidaste tu clave" || l == "olvide mi clave" ||
+                        l == "ingresa tu usuario" || l == "ingresa tu clave"
                 }
             )
         if (bdvLoginScreen && (prefs.getBoolean("bdv_logged_in", false) ||
@@ -1753,8 +1755,23 @@ class BdvAccessibilityService : AccessibilityService() {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
             }
             amountField.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            amountField.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-            status("Colocando monto $text USD.")
+            if (amountFormatAttempt <= 3) {
+                amountField.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                status("Pantalla 2: escribiendo el monto $text USD (el que pusiste en Monto a comprar).")
+            } else {
+                // BDV no aceptó la escritura directa: borrar y pegar el monto.
+                val clear = Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+                }
+                amountField.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clear)
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("monto", text))
+                val r = android.graphics.Rect()
+                amountField.getBoundsInScreen(r)
+                if (!r.isEmpty) sendTap(r.exactCenterX(), r.exactCenterY())
+                amountField.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                status("Pantalla 2: BDV no aceptó la escritura; pegando el monto $text USD.")
+            }
             lastFormActionAt = now
             return
         }

@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private val logRefreshTask = object : Runnable {
         override fun run() {
             refreshBotLog()
+            if (::balancesStatus.isInitialized && ::bcvRate.isInitialized) refreshBalanceSummary()
             rateHandler.postDelayed(this, 1000L)
         }
     }
@@ -240,6 +241,9 @@ class MainActivity : Activity() {
             12f, muted, false
         ).apply { setPadding(dp(2), dp(5), dp(2), dp(2)) }
         accountCard.addView(balancesStatus, fullWidth())
+        accountCard.addView(actionButton("Limpiar saldos", amber) {
+            clearBalances()
+        }, fullWidth())
         middleCards.addView(accountCard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         
         // Dos listas preconfiguradas que corresponden exactamente a los campos
@@ -605,6 +609,9 @@ class MainActivity : Activity() {
             .putBoolean("limit_back_sent", false)
             .putBoolean("final_amount_submitted", false)
             .putBoolean("final_continue_sent", false)
+            .remove("visible_balance_ves")
+            .remove("visible_balance_usd")
+            .remove("visible_balance_updated_at")
             .apply()
         detectedLimitUsd = null
         readDetectedLimit()
@@ -650,6 +657,18 @@ class MainActivity : Activity() {
         }
     }
     
+    private fun clearBalances() {
+        getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+            .remove("visible_balance_ves")
+            .remove("visible_balance_usd")
+            .remove("visible_balance_updated_at")
+            .putBoolean("bdv_logged_in", false)
+            .apply()
+        BotLog.add(getSharedPreferences("bdv_state", MODE_PRIVATE), "Saldos borrados con el botón Limpiar saldos.")
+        if (::balancesStatus.isInitialized) refreshBalanceSummary()
+        if (::result.isInitialized && ::amount.isInitialized && ::bcvRate.isInitialized) calculateTotal()
+    }
+
     private fun refreshBalanceSummary() {
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         val loggedIn = prefs.getBoolean("bdv_logged_in", false)
@@ -672,8 +691,9 @@ class MainActivity : Activity() {
             Regex("""([0-9][0-9.,]*)""").find(it)?.groupValues?.get(1)
         }
         val balance = raw?.let { parseAmount(it) }
+        val feeFactor = if (::commissionCheckBox.isInitialized && commissionCheckBox.isChecked) 1.005 else 1.0
         val usdCapacity = if (balance != null && balance >= 0 && rate != null && rate > 0)
-            balance / rate else null
+            balance / (rate * feeFactor) else null
         val bankLimit = prefs.getString("limit_usd", null)?.toDoubleOrNull()
             ?.takeIf { it.isFinite() && it > 0 }
         val capacity = usdCapacity?.let { minOf(it, bankLimit ?: it) }
@@ -844,8 +864,7 @@ class MainActivity : Activity() {
             result.text = "El máximo permitido es 500 USD. El bot no enviará un monto superior."
             return
         }
-        val commissionEnabled = getSharedPreferences("bdv_state", MODE_PRIVATE)
-            .getBoolean("commission_enabled", false)
+        val commissionEnabled = if (::commissionCheckBox.isInitialized) commissionCheckBox.isChecked else true
         val baseVes = requested * rate
         val feeVes = if (commissionEnabled) baseVes * 0.005 else 0.0
         val totalVes = baseVes + feeVes
@@ -859,7 +878,16 @@ class MainActivity : Activity() {
         totalComision.text = "→  Bs. ${fmt.format(feeVes)}"
         (totalComision.parent as? View)?.visibility = if (commissionEnabled) View.VISIBLE else View.GONE
         totalSaldo.text = "→  Bs. ${fmt.format(totalVes)}"
-        result.text = warning.trim()
+        val vesLabel = getSharedPreferences("bdv_state", MODE_PRIVATE).getString("visible_balance_ves", null)
+        val balance = vesLabel?.let { Regex("""([0-9][0-9.,]*)""").find(it)?.groupValues?.get(1) }?.let { parseAmount(it) }
+        val enough = when {
+            balance == null -> "\nSaldo en bolívares aún no leído: abre Inicio en BDV para saber si alcanza."
+            balance >= totalVes -> "\n✅ Tu saldo de Bs. ${fmt.format(balance)} alcanza para ${fmt.format(requested)} USD" +
+                (if (commissionEnabled) " con la comisión del 0,5 %." else ".")
+            else -> "\n❌ Tu saldo de Bs. ${fmt.format(balance)} no alcanza: faltan Bs. ${fmt.format(totalVes - balance)}" +
+                (if (commissionEnabled) " (incluye la comisión del 0,5 %)." else ".")
+        }
+        result.text = (warning.trim() + enough).trim()
     }
 
     private fun isObserverEnabled(): Boolean {
