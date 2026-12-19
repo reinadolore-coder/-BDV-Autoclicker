@@ -1702,70 +1702,24 @@ class BdvAccessibilityService : AccessibilityService() {
         bitmapHeight: Int,
         expectedPackage: String
     ) {
-        if (bounds == null || bounds.isEmpty || bitmapWidth <= 0 || bitmapHeight <= 0) return
-        // OCR bounds are in screenshot pixels. Gesture coordinates use the
-        // display's logical pixel space, so scale before dispatching the tap.
-        // Gesture coordinates are physical display coordinates, matching the
-        // full-display screenshot. App-window metrics can be shorter because
-        // of system bars and would shift taps vertically on some Android builds.
-        val displaySize = Point()
-        @Suppress("DEPRECATION")
-        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealSize(displaySize)
-        val displayWidth = displaySize.x.takeIf { it > 0 } ?: bitmapWidth
-        val displayHeight = displaySize.y.takeIf { it > 0 } ?: bitmapHeight
-        val left = bounds.left.coerceIn(0, bitmapWidth)
-        val top = bounds.top.coerceIn(0, bitmapHeight)
-        val right = bounds.right.coerceIn(0, bitmapWidth)
-        val bottom = bounds.bottom.coerceIn(0, bitmapHeight)
-        if (right <= left || bottom <= top) return
-        val scaleX = displayWidth.toFloat() / bitmapWidth.toFloat()
-        val scaleY = displayHeight.toFloat() / bitmapHeight.toFloat()
-        val x = ((left + right) / 2f * scaleX).coerceIn(0f, displayWidth - 1f)
-        val y = ((top + bottom) / 2f * scaleY).coerceIn(0f, displayHeight - 1f)
-        val path = Path().apply { moveTo(x, y) }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 90))
-            .build()
-        // Global guard: OCR may only target the two exact navigation labels,
-        // never any other button or form control. Keep a hard cooldown between gestures.
+        // OCR coordinates are diagnostic only. Never convert them into taps:
+        // on some Android/BDV layouts the screenshot origin and gesture origin
+        // differ, which can hit an adjacent bottom-navigation item (e.g. Tarjeta).
         if (target != "Divisas" && target != "Compra") return
-        val now = System.currentTimeMillis()
-        val tapCooldown = if (target == "Compra") 250L else 350L
-        if (now - lastOcrTapAt < tapCooldown) return
-        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) {
-                lastOcrTapTarget = target
-                lastOcrTapAt = System.currentTimeMillis()
-                // Treat an accepted OCR gesture like an accessibility click so
-                // the event loop does not immediately issue a second tap.
-                lastClickedTarget = target
-                lastNavigationClickAt = lastOcrTapAt
-                getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
-                    .putString("last_service_status", "OCR identificó $target y Android aceptó el toque. Verificando navegación.")
-                    .apply()
-                if (target == "Divisas") {
-                    if (restartPending) restartPending = false
-                    // A successful dispatch is not proof that BDV opened the menu.
-                    // If no accessibility event follows, inspect again and retry
-                    // the exact visible label rather than leaving START stuck.
-                    // Vigilar el submenú desde el mismo instante del toque.
-                    // El sondeo de accesibilidad revisa cada 500 ms y pulsa Compra
-                    // cuando el rótulo aparece habilitado; no hace falta esperar 3,2 s.
-                    startCompraEnableWatch(expectedPackage)
-                }
-            }
-
-            override fun onCancelled(gestureDescription: GestureDescription?) {
-                getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
-                    .putString("last_service_status", "Android canceló el toque OCR sobre $target.")
-                    .apply()
-            }
-        }, mainHandler)
-        if (!accepted) {
-            getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
-                .putString("last_service_status", "Android rechazó el gesto OCR sobre $target.")
-                .apply()
-        }
+        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        prefs.edit()
+            .putBoolean("automation_active", false)
+            .putString(
+                "last_service_status",
+                "Bot pausado por seguridad: OCR encontró $target, pero no hay un control accesible exacto. No se enviaron coordenadas para evitar tocar Tarjeta u otra opción."
+            )
+            .apply()
+        updateFloatingButton()
+        Toast.makeText(
+            this,
+            "Bot pausado: no se pudo identificar el botón exacto de $target.",
+            Toast.LENGTH_LONG
+        ).show()
     }
 
     /**
@@ -1816,72 +1770,17 @@ class BdvAccessibilityService : AccessibilityService() {
      * nunca usa coordenadas estimadas ni toca Compra por este camino.
      */
     private fun tapUniqueVisibleDivisas(root: AccessibilityNodeInfo): Boolean {
-        val matches = mutableListOf<AccessibilityNodeInfo>()
-        fun find(node: AccessibilityNodeInfo?) {
-            if (node == null) return
-            val text = node.text?.toString()?.trim()?.trimEnd(':').orEmpty()
-            val desc = node.contentDescription?.toString()?.trim()?.trimEnd(':').orEmpty()
-            if ((text.equals("Divisas", true) || desc.equals("Divisas", true)) &&
-                node.isVisibleToUser) {
-                var parent: AccessibilityNodeInfo? = node
-                var depth = 0
-                var blocked = false
-                var clickableAncestorFound = false
-                while (parent != null && depth < 7) {
-                    if (parent.isClickable) {
-                        clickableAncestorFound = true
-                        if (!parent.isEnabled) blocked = true
-                        break
-                    }
-                    parent = parent.parent
-                    depth++
-                }
-                if (!blocked && (clickableAncestorFound || node.isEnabled)) {
-                    matches.add(node)
-                }
-            }
-            for (i in 0 until node.childCount) find(node.getChild(i))
+        // Never dispatch a coordinate gesture for this navigation item. The
+        // screenshot/overlay coordinate systems can differ across devices and
+        // a shifted tap may activate an adjacent item such as Tarjeta.
+        // Require one exact, semantic Accessibility click; otherwise fail safe.
+        val clicked = clickUniqueExactLabel(root, "Divisas")
+        if (clicked) {
+            lastClickedTarget = "Divisas"
+            lastNavigationClickAt = System.currentTimeMillis()
+            startCompraEnableWatch(packageName)
         }
-        find(root)
-        val display = Point()
-        @Suppress("DEPRECATION")
-        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealSize(display)
-        val unique = matches.distinctBy {
-            val rect = android.graphics.Rect()
-            it.getBoundsInScreen(rect)
-            rect.flattenToString()
-        }.filter { node ->
-            val rect = android.graphics.Rect()
-            node.getBoundsInScreen(rect)
-            display.y > 0 && rect.centerY() >= (display.y * 0.68f).toInt() &&
-                rect.centerY() <= (display.y * 0.94f).toInt()
-        }
-        if (unique.size != 1) return false
-        val bounds = android.graphics.Rect()
-        unique.single().getBoundsInScreen(bounds)
-        if (bounds.isEmpty || bounds.width() < 3 || bounds.height() < 3) return false
-        val path = Path().apply { moveTo(bounds.exactCenterX(), bounds.exactCenterY()) }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 70))
-            .build()
-        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) {
-                lastClickedTarget = "Divisas"
-                lastActionKey = ""
-                lastActionScreenSignature = ""
-                lastNavigationClickAt = System.currentTimeMillis()
-                getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
-                    .putString("last_service_status", "Divisas pulsado por su rótulo visible; vigilando el submenú Compra.")
-                    .apply()
-                startCompraEnableWatch(packageName)
-            }
-            override fun onCancelled(gestureDescription: GestureDescription?) {
-                getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
-                    .putString("last_service_status", "El gesto sobre Divisas fue cancelado; se reintentará al siguiente evento.")
-                    .apply()
-            }
-        }, mainHandler)
-        return accepted
+        return clicked
     }
 
     private fun clickUniqueExactLabel(root: AccessibilityNodeInfo, target: String): Boolean {
