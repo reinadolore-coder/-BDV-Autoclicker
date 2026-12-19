@@ -628,17 +628,15 @@ class BdvAccessibilityService : AccessibilityService() {
             labels.any { it.trim().trimEnd(':').matches(Regex("""monto\s*\(usd\)""", RegexOption.IGNORE_CASE)) }
         if (!amountLabelVisible) lastFilledFieldKey = ""
 
-        // Primera apertura: 500 USD si alcanza saldo + comisión.
-        // Tras "Mecanismo cerrado", calcular un importe variable con el saldo actualizado.
+        // Colocar el monto exacto elegido por la persona, validado contra saldo y límite BDV.
         val retryPending = flowPrefs.getBoolean("limit_retry_pending", false)
         val probeSubmitted = flowPrefs.getBoolean("probe_submitted", false)
         val configuredTarget = flowPrefs.getString("target_usd", null)?.toDoubleOrNull()
         val newMechanismCycle = flowPrefs.getBoolean("new_limit_required", false)
         val probeAmount = chooseProbeAmount(prefs, configuredTarget, newMechanismCycle)
         val targetForThisForm = when {
-            // The BDV maximum is only an upper bound. Reuse the fully capped
-            // amount (balance + 0.5% fee + current BDV limit + user target),
-            // never the raw maximum by itself.
+            // Only the exact amount entered by the user is eligible. The helper
+            // verifies fresh balance and current BDV limit without fee assumptions.
             retryPending -> probeAmount
             !probeSubmitted -> probeAmount
             else -> null
@@ -943,6 +941,15 @@ class BdvAccessibilityService : AccessibilityService() {
         configuredTarget: Double?,
         afterMechanismClosed: Boolean
     ): Double? {
+        // La cantidad la decide la persona desde la pantalla principal.
+        // No inferir comisión/exoneración ni sustituir el monto elegido por
+        // escalones automáticos de 500/300/250 USD.
+        val requested = configuredTarget?.takeIf { it.isFinite() && it > 0 }
+        if (requested == null) {
+            prefs.edit().putString("last_service_status",
+                "Falta indicar en BDV-Autoclicker el monto exacto en USD que deseas comprar.").apply()
+            return null
+        }
         val balanceLabel = prefs.getString("visible_balance_ves", null).orEmpty()
         val rate = prefs.getString("bcv_rate", null)?.toDoubleOrNull()
         val balance = Regex("""([0-9][0-9.,]*)""").find(balanceLabel)?.groupValues?.get(1)
@@ -955,50 +962,26 @@ class BdvAccessibilityService : AccessibilityService() {
                 normalized.toDoubleOrNull()
             }
         if (balance == null || rate == null || rate <= 0) {
-            prefs.edit().putString("last_service_status", "No puedo calcular el saldo en USD con certeza; no enviaré un importe de prueba hasta leer saldo y tasa BCV.").apply()
+            prefs.edit().putString("last_service_status",
+                "No puedo verificar el saldo en bolívares y la tasa vigente; no rellenaré un monto hasta tener esos datos.").apply()
             return null
         }
         val availableUsd = balance / rate
         val currentBdvLimit = prefs.getString("limit_usd", null)
             ?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
-        // La prueba posterior a "Mecanismo cerrado" debe ser menor que
-        // la prueba inicial. El nuevo límite todavía no existe en memoria:
-        // esta prueba controlada es precisamente la que permite que BDV lo
-        // muestre. Nunca se reutiliza el límite anterior, que fue eliminado.
-        val candidateAmounts = if (afterMechanismClosed) {
-            listOf(300.0, 250.0, 200.0, 150.0, 100.0)
-        } else {
-            listOf(500.0, 300.0, 250.0, 200.0, 150.0, 100.0)
-        }
-        val retryCeiling = prefs.getString("balance_retry_ceiling_usd", null)
-            ?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
-        val eligibleCandidates = candidateAmounts.filter { retryCeiling == null || it <= retryCeiling }
-
-        // Usar exclusivamente la tasa que muestra BDV para calcular el poder
-        // de compra. No añadir 0,5 % aquí: BDV aplica la comisión/exoneración
-        // según la cuenta seleccionada y el formulario. Si el banco rechaza
-        // por saldo, ese rechazo debe detener el intento y no repetir el mismo monto.
-        // El límite vigente de BDV y el objetivo configurado siguen siendo topes.
-        val balanceBasedProbe = eligibleCandidates
-            .firstOrNull { availableUsd >= it }
-            ?: run {
-                prefs.edit().putString(
-                    "last_service_status",
-                    "Saldo insuficiente incluso para el menor importe de prueba (100 USD a la tasa mostrada por BDV). No se enviará ningún monto."
-                ).apply()
-                return null
-            }
-
-        var safeProbe = currentBdvLimit?.let { minOf(balanceBasedProbe, it) } ?: balanceBasedProbe
-        configuredTarget?.takeIf { it > 0 }?.let { safeProbe = minOf(safeProbe, it) }
-        if (safeProbe <= 0 || safeProbe > availableUsd) {
-            prefs.edit().putString(
-                "last_service_status",
-                "El saldo, el límite vigente de BDV y el monto configurado no permiten un importe seguro. No se enviará."
-            ).apply()
+        if (requested > availableUsd + 0.000001) {
+            prefs.edit().putString("last_service_status",
+                "El monto elegido (\${requested} USD) supera el equivalente del saldo disponible (\${String.format(Locale.US, "%.2f", availableUsd)} USD). Ajusta el monto en la pantalla principal.").apply()
             return null
         }
-        return safeProbe
+        if (currentBdvLimit != null && requested > currentBdvLimit + 0.000001) {
+            prefs.edit().putString("last_service_status",
+                "El monto elegido (\${requested} USD) supera el límite vigente de BDV (\${currentBdvLimit} USD). Ajusta el monto en la pantalla principal.").apply()
+            return null
+        }
+        // La comisión la decide BDV. No sumar 0,5 %, no reservarla y no
+        // reducir silenciosamente el importe que la persona escribió.
+        return requested
     }
 
     /**
