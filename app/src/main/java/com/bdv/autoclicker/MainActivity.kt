@@ -74,7 +74,21 @@ class MainActivity : Activity() {
         // Limpiar el monto solo al abrir la app desde cero, no al recrear
         // MainActivity por rotación o por una recreación del sistema.
         if (savedInstanceState == null) {
-            getSharedPreferences("bdv_state", MODE_PRIVATE).edit().remove("target_usd").apply()
+            // Cada apertura en frío de BDV Asistente inicia una sesión bancaria nueva.
+            // No reutilizar saldos ni límites guardados de una cuenta anterior.
+            getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                .remove("target_usd")
+                .remove("visible_balance_ves")
+                .remove("visible_balance_usd")
+                .remove("visible_balance_updated_at")
+                .remove("limit_text")
+                .remove("limit_usd")
+                .remove("origin_account_match")
+                .remove("destination_account_match")
+                .putBoolean("bdv_logged_in", false)
+                .putBoolean("origin_account_selected", false)
+                .putBoolean("destination_account_selected", false)
+                .apply()
         }
         window.statusBarColor = navy
         window.navigationBarColor = navy
