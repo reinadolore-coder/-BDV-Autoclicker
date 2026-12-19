@@ -1000,7 +1000,8 @@ class BdvAccessibilityService : AccessibilityService() {
             }
         }
 
-        fun inspect() {
+        lateinit var inspect: () -> Unit
+        inspect = {
             if (!prefs.getBoolean("automation_active", false) ||
                 !lastClickedTarget.equals("Divisas", ignoreCase = true)) {
                 compraEnableWatchActive = false
