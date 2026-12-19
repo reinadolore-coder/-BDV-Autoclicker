@@ -1309,7 +1309,6 @@ class BdvAccessibilityService : AccessibilityService() {
                                                 "Máximo vigente de BDV detectado por OCR: $raw USD. Se conserva el monto configurado."
                                             }
                                             state.edit().putString("last_service_status", status).apply()
-                                            }
                                         }
                                     }
                                     val ocrShowsPurchaseForm = lines.any {
