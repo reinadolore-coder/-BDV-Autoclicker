@@ -561,7 +561,7 @@ class BdvAccessibilityService : AccessibilityService() {
         // La lectura de saldos continúa incluso con START pausado. Si BDV dibuja
         // las cifras fuera del árbol accesible, OCR solo lectura intenta extraerlas.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-            (!hasVesAccountHeading || !hasUsdAccountHeading) &&
+            (vesBalance == null || usdBalance == null) &&
             !purchaseFormVisible) {
             requestOcrNavigation(packageName, allowNavigationTaps = false)
         }
