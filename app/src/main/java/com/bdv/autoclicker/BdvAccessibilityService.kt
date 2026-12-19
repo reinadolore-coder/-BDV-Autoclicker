@@ -705,11 +705,16 @@ class BdvAccessibilityService : AccessibilityService() {
             .apply()
     }
 
-    /** Polls the exact Compra control until Accessibility reports it enabled. */
+    /**
+     * Detecta el único rótulo visible de Compra y lo pulsa en cuanto está habilitado.
+     * Algunas pantallas BDV exponen el texto como hijo no clicable: en ese caso
+     * se usa el centro de sus bounds reales mediante gesto de accesibilidad.
+     */
     private fun startCompraEnableWatch(expectedPackage: String) {
         if (compraEnableWatchActive) return
         compraEnableWatchActive = true
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+
         fun inspect() {
             if (!prefs.getBoolean("automation_active", false) ||
                 !lastClickedTarget.equals("Divisas", ignoreCase = true)) {
@@ -721,43 +726,107 @@ class BdvAccessibilityService : AccessibilityService() {
                 compraEnableWatchActive = false
                 return
             }
-            val labels = mutableListOf<String>()
-            fun collect(node: AccessibilityNodeInfo?) {
-                if (node == null || labels.size >= 160) return
-                if (!node.isEditable) {
-                    node.text?.toString()?.takeIf { it.isNotBlank() }?.let(labels::add)
-                    node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let(labels::add)
+
+            val matches = mutableListOf<AccessibilityNodeInfo>()
+            fun find(node: AccessibilityNodeInfo?) {
+                if (node == null) return
+                if (!node.isEditable && node.isVisibleToUser) {
+                    val text = node.text?.toString()?.trim().orEmpty()
+                    val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                    if (isCompraLabel(text) || isCompraLabel(desc)) matches.add(node)
                 }
-                for (i in 0 until node.childCount) collect(node.getChild(i))
+                for (i in 0 until node.childCount) find(node.getChild(i))
             }
-            collect(root)
-            val formVisible = labels.any {
-                val label = it.trim().trimEnd(':')
-                label.equals("Cuenta a debitar", true) || label.equals("Cuenta destino", true) ||
-                    label.equals("Destino de los fondos", true) || label.equals("Monto", true) ||
-                    label.startsWith("Monto máximo", true)
+            find(root)
+
+            val unique = matches.distinctBy { node ->
+                val bounds = android.graphics.Rect()
+                node.getBoundsInScreen(bounds)
+                "${bounds.flattenToString()}|${node.text}|${node.contentDescription}"
             }
-            val compraLabel = labels.firstOrNull { isCompraLabel(it) }
-            if (formVisible || compraLabel == null) {
+            val formVisible = run {
+                val labels = mutableListOf<String>()
+                fun collect(node: AccessibilityNodeInfo?) {
+                    if (node == null) return
+                    if (!node.isEditable) {
+                        node.text?.toString()?.takeIf { it.isNotBlank() }?.let(labels::add)
+                        node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let(labels::add)
+                    }
+                    for (i in 0 until node.childCount) collect(node.getChild(i))
+                }
+                collect(root)
+                labels.any {
+                    val label = it.trim().trimEnd(':')
+                    label.equals("Cuenta a debitar", true) || label.equals("Cuenta destino", true) ||
+                        label.equals("Destino de los fondos", true) || label.equals("Monto", true) ||
+                        label.startsWith("Monto máximo", true)
+                }
+            }
+            if (formVisible) {
                 compraEnableWatchActive = false
                 return
             }
-            if (clickUniqueExactLabel(root, compraLabel)) {
-                lastClickedTarget = "Compra"
-                lastActionKey = expectedPackage + ":" + root.windowId + ":Compra"
-                lastActionScreenSignature = labels.map { it.trim().lowercase() }.distinct().sorted().joinToString("|")
-                lastNavigationClickAt = System.currentTimeMillis()
+
+            if (unique.size == 1) {
+                val labelNode = unique.first()
+                val bounds = android.graphics.Rect()
+                labelNode.getBoundsInScreen(bounds)
+                if (labelNode.isEnabled && !bounds.isEmpty &&
+                    bounds.width() > 2 && bounds.height() > 2) {
+                    var candidate: AccessibilityNodeInfo? = labelNode
+                    var depth = 0
+                    while (candidate != null && depth < 7) {
+                        if (candidate.isClickable && candidate.isEnabled && candidate.isVisibleToUser) {
+                            if (candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                                lastClickedTarget = "Compra"
+                                lastActionKey = "$expectedPackage:${root.windowId}:Compra"
+                                lastActionScreenSignature = "Compra"
+                                lastNavigationClickAt = System.currentTimeMillis()
+                                compraEnableWatchActive = false
+                                prefs.edit().putString("last_service_status", "Clic de accesibilidad ejecutado sobre Compra.").apply()
+                                return
+                            }
+                            break
+                        }
+                        if (candidate.isClickable && !candidate.isEnabled) break
+                        candidate = candidate.parent
+                        depth++
+                    }
+
+                    // El texto puede estar habilitado aunque el contenedor no exponga
+                    // ACTION_CLICK. Tocar solo el centro del rótulo exacto y único.
+                    val path = Path().apply { moveTo(bounds.exactCenterX(), bounds.exactCenterY()) }
+                    val gesture = GestureDescription.Builder()
+                        .addStroke(GestureDescription.StrokeDescription(path, 0, 70))
+                        .build()
+                    val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            lastClickedTarget = "Compra"
+                            lastActionKey = "$expectedPackage:${root.windowId}:Compra"
+                            lastActionScreenSignature = "Compra"
+                            lastNavigationClickAt = System.currentTimeMillis()
+                            compraEnableWatchActive = false
+                            prefs.edit().putString("last_service_status", "Toque directo ejecutado sobre el rótulo visible y habilitado Compra.").apply()
+                        }
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                            prefs.edit().putString("last_service_status", "Android canceló el toque directo sobre Compra; reintentando.").apply()
+                        }
+                    }, mainHandler)
+                    if (accepted) return
+                }
+            }
+
+            if (unique.size > 1) {
+                prefs.edit().putString("last_service_status", "BDV muestra varios rótulos Compra; no se pulsa para evitar una opción equivocada.").apply()
                 compraEnableWatchActive = false
-                prefs.edit().putString("last_service_status", "Compra se habilitó; clic ejecutado inmediatamente.").apply()
                 return
             }
-            // Recheck the exact Compra control frequently while BDV is still
-            // enabling the submenu item; never wait for OCR or a long timer.
+            // Reexaminar rápidamente mientras el submenú siga abierto.
             mainHandler.postDelayed({ inspect() }, 100L)
         }
-        // Inspect immediately on the same accessibility event that exposes Compra.
         mainHandler.post { inspect() }
     }
+
     private fun startContinueRetry(expectedPackage: String) {
         if (continueRetryLoopActive) return
         continueRetryLoopActive = true
