@@ -700,8 +700,9 @@ class BdvAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Invalida el máximo anterior y permite una nueva prueba de 300/150 USD
-     * calculada con el saldo y la tasa vigentes en la siguiente apertura.
+     * Invalida todos los datos de saldo y límite de la apertura cerrada.
+     * El monto elegido por la persona en la pantalla principal se conserva;
+     * la nueva apertura exige volver a leer saldo y límite actuales.
      */
     private fun flowResetForNewLimit(prefs: android.content.SharedPreferences) {
         prefs.edit()
@@ -709,6 +710,7 @@ class BdvAccessibilityService : AccessibilityService() {
             .remove("limit_usd")
             .remove("visible_balance_ves")
             .remove("visible_balance_usd")
+            .remove("visible_balance_updated_at")
             .remove("balance_retry_ceiling_usd")
             .remove("last_probe_amount_usd")
             .putBoolean("balance_rejection_handled", false)
@@ -1010,27 +1012,29 @@ class BdvAccessibilityService : AccessibilityService() {
         }
         if (prefs.getBoolean("balance_rejection_handled", false)) return true
 
-        val previous = prefs.getString("last_probe_amount_usd", null)?.toDoubleOrNull()
-        val steps = listOf(500.0, 300.0, 250.0, 200.0, 150.0, 100.0)
-        val next = previous?.let { amount -> steps.firstOrNull { it < amount } }
-        val edit = prefs.edit().putBoolean("balance_rejection_handled", true)
-        if (next == null) {
-            edit.putBoolean("automation_active", false)
-                .putString("last_service_status", "BDV rechazó por saldo insuficiente incluso en el menor importe. Bot detenido; revisa el saldo.")
-                .apply()
-            updateFloatingButton()
-            Toast.makeText(this, "Saldo insuficiente. Bot detenido; no se repetirá la compra.", Toast.LENGTH_LONG).show()
-        } else {
-            edit.putString("balance_retry_ceiling_usd", next.toString())
-                .putBoolean("probe_submitted", false)
-                .putBoolean("limit_retry_pending", false)
-                .putBoolean("limit_back_sent", false)
-                .putBoolean("final_amount_submitted", false)
-                .putString("last_service_status", "BDV rechazó el monto anterior por saldo. Se intentará un monto menor: $next USD, con saldo y tasa vigentes.")
-                .apply()
-            Toast.makeText(this, "BDV indicó saldo insuficiente. Se probará un monto menor: $next USD.", Toast.LENGTH_LONG).show()
-        }
+        // Never silently replace the amount selected by the person with a
+        // hard-coded lower tier. Stop and ask them to choose a new amount
+        // on the main screen; the next START will validate fresh BDV data.
+        prefs.edit()
+            .putBoolean("balance_rejection_handled", true)
+            .putBoolean("automation_active", false)
+            .putBoolean("probe_submitted", false)
+            .putBoolean("limit_retry_pending", false)
+            .putBoolean("limit_back_sent", false)
+            .putBoolean("final_amount_submitted", false)
+            .remove("balance_retry_ceiling_usd")
+            .putString(
+                "last_service_status",
+                "BDV rechazó el monto por saldo insuficiente. Bot detenido. Ajusta el monto en la pantalla principal y vuelve a pulsar START."
+            )
+            .apply()
         if (root != null) clickUniqueExactLabel(root, "Aceptar")
+        updateFloatingButton()
+        Toast.makeText(
+            this,
+            "Saldo insuficiente. Ajusta el monto en BDV-Autoclicker y pulsa START nuevamente.",
+            Toast.LENGTH_LONG
+        ).show()
         return true
     }
 
