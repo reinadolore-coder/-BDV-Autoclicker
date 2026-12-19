@@ -499,8 +499,16 @@ class MainActivity : Activity() {
     
     private fun refreshBalanceSummary() {
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        val loggedIn = prefs.getBoolean("bdv_logged_in", false)
         val vesLabel = prefs.getString("visible_balance_ves", null)
         val usdLabel = prefs.getString("visible_balance_usd", null)
+        if (!loggedIn) {
+            // No mostrar datos residuales de una cuenta cerrada o no abierta.
+            balancesStatus.text =
+                "No hay una cuenta BDV abierta en esta sesión.\\nDisponibilidad para comprar: 0,00 USD"
+            accountCardView.visibility = View.VISIBLE
+            return
+        }
         val rate = parseAmount(bcvRate.text.toString())
         val updatedAt = prefs.getLong("visible_balance_updated_at", 0L)
         val freshness = if (updatedAt > 0L) {
@@ -517,23 +525,19 @@ class MainActivity : Activity() {
             ?.takeIf { it.isFinite() && it > 0 }
         val capacity = usdCapacity?.let { minOf(it, bankLimit ?: it) }
         balancesStatus.text = buildString {
-            append("Saldo en bolívares: ").append(vesLabel ?: "pendiente de lectura").append("\n")
-            append("Saldo en dólares: ").append(usdLabel ?: "pendiente de lectura").append("\n")
+            if (!vesLabel.isNullOrBlank()) append("Saldo Cuenta Corriente: ").append(vesLabel).append("\\n")
+            if (!usdLabel.isNullOrBlank()) append("Saldo Cuenta USD: ").append(usdLabel).append("\\n")
             append("Disponibilidad para comprar: ")
             if (capacity != null) {
                 append(fmt.format(capacity)).append(" USD")
                 if (bankLimit != null && usdCapacity != null && bankLimit < usdCapacity)
                     append(" (límite máximo indicado por BDV)")
-            } else if (vesLabel.isNullOrBlank()) {
-                append("pendiente de leer el saldo en bolívares")
             } else {
-                append("falta una tasa BCV válida para calcularla")
+                append("pendiente de lectura del saldo en bolívares")
             }
-            if (freshness.isNotBlank()) append("\n").append(freshness)
+            if (freshness.isNotBlank()) append("\\n").append(freshness)
         }
-        val loggedIn = prefs.getBoolean("bdv_logged_in", false)
-        val balancesRead = !vesLabel.isNullOrBlank() && !usdLabel.isNullOrBlank() && updatedAt > 0L
-        accountCardView.visibility = if (loggedIn && balancesRead) View.VISIBLE else View.GONE
+        accountCardView.visibility = if (updatedAt > 0L && (!vesLabel.isNullOrBlank() || !usdLabel.isNullOrBlank())) View.VISIBLE else View.GONE
     }
 
     private fun parseAmount(input: String): Double? {
