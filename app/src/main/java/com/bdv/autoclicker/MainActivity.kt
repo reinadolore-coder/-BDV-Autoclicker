@@ -565,7 +565,7 @@ class MainActivity : Activity() {
         val loggedIn = prefs.getBoolean("bdv_logged_in", false)
         val vesLabel = prefs.getString("visible_balance_ves", null)
         val usdLabel = prefs.getString("visible_balance_usd", null)
-        if (!loggedIn && vesLabel.isNullOrBlank() && usdLabel.isNullOrBlank()) {
+        if (!loggedIn) {
             // No mostrar datos residuales de una cuenta cerrada o no abierta.
             balancesStatus.text =
                 "No hay una cuenta BDV abierta en esta sesión.\nDisponibilidad para comprar: 0,00 USD"
