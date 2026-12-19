@@ -447,10 +447,14 @@ class MainActivity : Activity() {
         val usd = prefs.getString("selected_destination_account_label", null)
         // Identificadores de respaldo configurados por la persona. No se inventa
         // ningún saldo: el importe real solo se muestra cuando BDV lo expone.
-        originAccountStatus.text = "Saldo Cuenta Corriente (01020097)" +
-            (ves?.let { "\nCuenta detectada en BDV: $it" } ?: "\nCuenta de respaldo guardada; saldo pendiente de lectura en BDV.")
-        destinationAccountStatus.text = "Saldo Cuenta USD (01021605)" +
-            (usd?.let { "\nCuenta detectada en BDV: $it" } ?: "\nCuenta de respaldo guardada; saldo pendiente de lectura en BDV.")
+        val vesBalance = prefs.getString("visible_balance_ves", null)
+        val usdBalance = prefs.getString("visible_balance_usd", null)
+        originAccountStatus.text = "Saldo Cuenta Corriente (0102****0097)" +
+            (ves?.let { "\nCuenta detectada en BDV: $it" } ?: "") +
+            (vesBalance?.let { "\nSaldo leído: $it" } ?: "\nCuenta de respaldo; saldo pendiente de lectura.")
+        destinationAccountStatus.text = "Saldo Cuenta USD (0102****1605)" +
+            (usd?.let { "\nCuenta detectada en BDV: $it" } ?: "") +
+            (usdBalance?.let { "\nSaldo leído: $it" } ?: "\nCuenta de respaldo; saldo pendiente de lectura.")
     }
 
     private fun launchBdv() {

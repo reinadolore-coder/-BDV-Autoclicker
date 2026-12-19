@@ -471,16 +471,23 @@ class BdvAccessibilityService : AccessibilityService() {
 
         // Read only the visible, non-editable "Saldo disponible" labels from BDV.
         // Keep the two currencies separate and never inspect editable account fields.
-        val visibleBalances = labels.map { it.trim().replace(Regex("""\s+"""), " ") }
-            .filter { it.contains("saldo disponible", ignoreCase = true) }
+        val normalizedLabels = labels.map { it.trim().replace(Regex("""\s+"""), " ") }
+        val visibleBalances = normalizedLabels.filter { it.contains("saldo disponible", ignoreCase = true) }
+        fun nearbyAccountBalance(accountName: String, currencyPattern: Regex): String? {
+            val index = normalizedLabels.indexOfFirst { it.contains(accountName, ignoreCase = true) }
+            if (index < 0) return null
+            return normalizedLabels.drop(index).take(5).firstOrNull {
+                currencyPattern.containsMatchIn(it) && Regex("""[0-9][0-9.,]*""").containsMatchIn(it)
+            }
+        }
         val vesBalance = visibleBalances.firstOrNull {
             it.contains("Bs", ignoreCase = true) || it.contains("bolívar", ignoreCase = true) ||
                 it.contains("bolivar", ignoreCase = true)
-        }
+        } ?: nearbyAccountBalance("Saldo Cuenta Corriente", Regex("""(?i)Bs\.?|bol[ií]vares?"""))
         val usdBalance = visibleBalances.firstOrNull {
             it.contains("$") || it.contains("USD", ignoreCase = true) ||
                 it.contains("dólar", ignoreCase = true) || it.contains("dolar", ignoreCase = true)
-        }
+        } ?: nearbyAccountBalance("Saldo Cuenta USD", Regex("""(?i)\$|USD|d[oó]lares?"""))
         // Do not repopulate balances from the stale screen/dialog after
         // "Mecanismo cerrado". Wait until the reset navigation reaches a fresh
         // BDV screen and a new accessibility event arrives.
@@ -559,7 +566,28 @@ class BdvAccessibilityService : AccessibilityService() {
             lastNavigationClickAt = 0L
         }
         val mechanismClosed = joined.contains("mecanismo cerrado")
+        val temporaryExchangeNotice = listOf(
+            "las operaciones cambiarias estarán disponibles más tarde",
+            "las operaciones cambiarias estaran disponibles mas tarde",
+            "intenta luego"
+        ).all { joined.contains(it) }
         val unexpectedError = joined.contains("error inesperado")
+
+        if (temporaryExchangeNotice) {
+            // BDV cerró temporalmente Compra. Preparar el watcher para reanudar
+            // la vigilancia cuando desaparezca el aviso, sin repetir toques ciegos.
+            lastClickedTarget = "Divisas"
+            lastActionKey = ""
+            lastActionScreenSignature = ""
+            compraEnableWatchActive = false
+            val status = "BDV cerró temporalmente Compra. Esperando que se habilite; revisión cada 1 s."
+            if (prefs.getString("last_service_status", "") != status) {
+                prefs.edit().putString("last_service_status", status).apply()
+            }
+            clickUniqueExactLabel(root, "Aceptar")
+            updateFloatingButton()
+            return
+        }
 
         // "Mecanismo cerrado" is the only error that resets the flow.
         // Reset once, then wait for BDV to expose its Divisas menu again.
@@ -1025,7 +1053,11 @@ class BdvAccessibilityService : AccessibilityService() {
                     // If no clickable container exists, the visible text itself must be enabled.
                     if ((clickableAncestorFound && !clickableAncestorEnabled) ||
                         (!clickableAncestorFound && !labelNode.isEnabled)) {
-                        mainHandler.postDelayed({ inspect() }, 100L)
+                        val status = "Compra deshabilitada por BDV. Reintentando comprobación cada 1 s."
+                        if (prefs.getString("last_service_status", "") != status) {
+                            prefs.edit().putString("last_service_status", status).apply()
+                        }
+                        mainHandler.postDelayed({ inspect() }, 1000L)
                         return
                     }
 
@@ -1057,8 +1089,12 @@ class BdvAccessibilityService : AccessibilityService() {
                 compraEnableWatchActive = false
                 return
             }
-            // Reexaminar rápidamente mientras el submenú siga abierto.
-            mainHandler.postDelayed({ inspect() }, 100L)
+            // Revisar cada segundo hasta que BDV vuelva a mostrar Compra activa.
+            val status = "Esperando que BDV vuelva a mostrar/habilitar Compra."
+            if (prefs.getString("last_service_status", "") != status) {
+                prefs.edit().putString("last_service_status", status).apply()
+            }
+            mainHandler.postDelayed({ inspect() }, 1000L)
         }
         mainHandler.post { inspect() }
     }
