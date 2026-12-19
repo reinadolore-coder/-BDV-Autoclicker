@@ -348,8 +348,8 @@ class BdvAccessibilityService : AccessibilityService() {
         showFloatingStartButton()
         updateFloatingButton()
 
-        // La automatización solo actúa después de tocar START en el control flotante.
-        if (!prefs.getBoolean("automation_active", false)) return
+        // La lectura de saldos BDV debe funcionar también con el bot pausado.
+        // START controla los clics, no la observación de la pantalla del banco.
 
         // Accessibility clicks cannot work reliably while Android is locked or
         // the display is off. Pause safely and tell the user what to correct.
@@ -537,6 +537,10 @@ class BdvAccessibilityService : AccessibilityService() {
             }
             edit.apply()
         }
+
+        // Si START está pausado, terminamos después de actualizar los saldos.
+        // La observación es continua; los clics de navegación siguen requiriendo START.
+        if (!prefs.getBoolean("automation_active", false)) return
 
         // Fallback for BDV screens rendered as a canvas/WebView whose controls
         // are absent from Android's accessibility tree. OCR stays on-device;
