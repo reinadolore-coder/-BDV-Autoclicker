@@ -568,7 +568,11 @@ class BdvAccessibilityService : AccessibilityService() {
                         if (restartPending && actionTarget == "Divisas") {
                             restartPending = false
                         }
-                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    } else if (actionTarget.equals("Divisas", ignoreCase = true) &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        // OCR is only a fallback for the first menu entry.
+                        // Once Divisas is open, keep checking Compra through Accessibility
+                        // instead of waiting for a slow screenshot/OCR cycle.
                         requestOcrNavigation(packageName)
                     }
                 }
@@ -747,9 +751,12 @@ class BdvAccessibilityService : AccessibilityService() {
                 prefs.edit().putString("last_service_status", "Compra se habilitó; clic ejecutado inmediatamente.").apply()
                 return
             }
-            mainHandler.postDelayed({ inspect() }, 250L)
+            // Recheck the exact Compra control frequently while BDV is still
+            // enabling the submenu item; never wait for OCR or a long timer.
+            mainHandler.postDelayed({ inspect() }, 100L)
         }
-        mainHandler.postDelayed({ inspect() }, 50L)
+        // Inspect immediately on the same accessibility event that exposes Compra.
+        mainHandler.post { inspect() }
     }
     private fun startContinueRetry(expectedPackage: String) {
         if (continueRetryLoopActive) return
