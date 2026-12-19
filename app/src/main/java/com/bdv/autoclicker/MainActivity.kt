@@ -105,9 +105,9 @@ class MainActivity : Activity() {
 
         content.addView(space(5))
         val amountCard = card()
-        amountCard.addView(sectionTitle("MONTO AUTOMÁTICO BDV", "El bot calcula lo que puedes comprar según tu saldo disponible y el límite vigente que informe BDV."))
+        amountCard.addView(sectionTitle("MONTO QUE DESEAS COMPRAR (USD)", "Escribe aquí la cantidad exacta que quieres comprar. Al pulsar START, el bot colocará ese mismo monto en Divisas → Compra, siempre que el saldo y el límite vigente de BDV lo permitan."))
         amount = EditText(this).apply {
-            hint = "El bot determina el monto según el máximo de BDV"
+            hint = "Ejemplo: 300 USD"
             inputType = 8194
             textSize = 15f
             setTextColor(ink)
@@ -131,6 +131,7 @@ class MainActivity : Activity() {
             }
             override fun afterTextChanged(s: Editable?) { }
         })
+        amount.setText(getSharedPreferences("bdv_state", MODE_PRIVATE).getString("target_usd", "").orEmpty())
         amountCard.addView(amount, fullWidth())
         limitStatus = text("Límite BDV pendiente: abre la pantalla de compra para detectar el monto máximo visible.", 13f, muted, false).apply {
             setPadding(0, dp(4), 0, dp(2))
@@ -253,7 +254,12 @@ class MainActivity : Activity() {
         content.addView(actionButton("START  ·  ABRIR BANCO DE VENEZUELA", cyan) {
             val configuredUsd = parseAmount(amount.text.toString())
             val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
-            if (configuredUsd != null && configuredUsd > 0) {
+            if (configuredUsd == null || configuredUsd <= 0) {
+                result.text = "Escribe primero el monto exacto en USD que deseas comprar."
+                amount.requestFocus()
+                return@actionButton
+            }
+            if (configuredUsd > 0) {
                 prefs.edit().putString("target_usd", amount.text.toString().trim()).apply()
             } else {
                 prefs.edit().remove("target_usd").apply()
