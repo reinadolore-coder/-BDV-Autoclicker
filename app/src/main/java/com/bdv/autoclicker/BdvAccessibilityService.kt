@@ -498,9 +498,7 @@ class BdvAccessibilityService : AccessibilityService() {
         // guardado de otra cuenta o de una sesión anterior.
         val currentAccountScreen = normalizedLabels.any {
             it.equals("Saldo Cuenta Corriente", true) ||
-                it.equals("Saldo Cuenta USD", true) ||
-                it.equals("Saldo disponible", true) ||
-                it.startsWith("Saldo disponible ", true)
+                it.equals("Saldo Cuenta USD", true)
         }
         if (!joined.contains("mecanismo cerrado") && !restartPending) {
             val edit = prefs.edit()
