@@ -971,12 +971,12 @@ class BdvAccessibilityService : AccessibilityService() {
             ?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
         if (requested > availableUsd + 0.000001) {
             prefs.edit().putString("last_service_status",
-                "El monto elegido (\${requested} USD) supera el equivalente del saldo disponible (\${String.format(Locale.US, "%.2f", availableUsd)} USD). Ajusta el monto en la pantalla principal.").apply()
+                "El monto elegido (${requested} USD) supera el equivalente del saldo disponible (${String.format(Locale.US, "%.2f", availableUsd)} USD). Ajusta el monto en la pantalla principal.").apply()
             return null
         }
         if (currentBdvLimit != null && requested > currentBdvLimit + 0.000001) {
             prefs.edit().putString("last_service_status",
-                "El monto elegido (\${requested} USD) supera el límite vigente de BDV (\${currentBdvLimit} USD). Ajusta el monto en la pantalla principal.").apply()
+                "El monto elegido (${requested} USD) supera el límite vigente de BDV (${currentBdvLimit} USD). Ajusta el monto en la pantalla principal.").apply()
             return null
         }
         // La comisión la decide BDV. No sumar 0,5 %, no reservarla y no
