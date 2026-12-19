@@ -182,7 +182,7 @@ class MainActivity : Activity() {
             }
             override fun afterTextChanged(s: Editable?) { }
         })
-        amount.setText("60")
+        amount.setText("")
         amount.hint = "Escribe el monto que deseas comprar en USD"
         amountCard.addView(amount, fullWidth())
         commissionCheckBox = CheckBox(this).apply {
