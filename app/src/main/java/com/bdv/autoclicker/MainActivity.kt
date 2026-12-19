@@ -8,6 +8,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.provider.Settings
@@ -27,6 +29,7 @@ import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -42,6 +45,14 @@ class MainActivity : Activity() {
     private lateinit var calculateButton: Button
     private var detectedLimitUsd: Double? = null
     private var rateVerifiedToday = false
+    private val caracasZone = ZoneId.of("America/Caracas")
+    private val rateHandler = Handler(Looper.getMainLooper())
+    private val rateRefreshTask = object : Runnable {
+        override fun run() {
+            if (::rateStatus.isInitialized) fetchBcvRate()
+            rateHandler.postDelayed(this, 15 * 60 * 1000L)
+        }
+    }
     private val fmt = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
     private val rateEndpoint = "https://bcv.today/api/v1/rate.json"
 
@@ -445,6 +456,8 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (::limitStatus.isInitialized) {
+            rateHandler.removeCallbacks(rateRefreshTask)
+            rateHandler.postDelayed(rateRefreshTask, 15 * 60 * 1000L)
             readDetectedLimit()
             if (::balancesStatus.isInitialized) refreshBalanceSummary()
             if (::result.isInitialized && ::amount.isInitialized && ::bcvRate.isInitialized) calculateTotal()
@@ -592,9 +605,17 @@ class MainActivity : Activity() {
     }
 
     private fun fetchBcvRate() {
-        rateVerifiedToday = false
-        getSharedPreferences("bdv_state", MODE_PRIVATE).edit().remove("bcv_rate").apply()
-        rateStatus.text = "Consultando tasa publicada para hoy…"
+        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        val now = ZonedDateTime.now(caracasZone)
+        val today = now.toLocalDate()
+        val afterSixPm = now.hour >= 18
+        val targetDate = if (afterSixPm) today.plusDays(1) else today
+        rateStatus.text = if (afterSixPm) {
+            "Consultando la tasa BCV publicada para mañana…"
+        } else {
+            "Consultando la última tasa BCV vigente…"
+        }
+
         Thread {
             var rate: Double? = null
             var date = "sin fecha"
@@ -615,41 +636,80 @@ class MainActivity : Activity() {
                 val candidate = json.optDouble("USD").takeIf { it.isFinite() && it > 0 }
                 date = json.optString("effective_date", json.optString("date", "sin fecha"))
                 val effectiveDate = parseRateDate(date)
-                val today = LocalDate.now(ZoneId.of("America/Caracas"))
+                    ?: throw IllegalStateException("Fecha de vigencia no reconocible: $date.")
                 if (candidate == null) throw IllegalStateException("La respuesta no contiene una tasa USD válida.")
-                // En fines de semana y feriados se mantiene la última tasa publicada.
-                // Aceptamos solo una fecha valor reciente y siempre mostramos su fecha real.
-                val ageDays = effectiveDate?.let { java.time.temporal.ChronoUnit.DAYS.between(it, today) }
-                if (effectiveDate == null || ageDays == null || ageDays < 0 || ageDays > 3) {
-                    throw IllegalStateException("La última tasa publicada no es suficientemente reciente. Fecha recibida: $date.")
+                val ageDays = java.time.temporal.ChronoUnit.DAYS.between(effectiveDate, today)
+
+                when {
+                    effectiveDate == targetDate && effectiveDate.isAfter(today) -> {
+                        prefs.edit()
+                            .putString("bcv_pending_rate", candidate.toString())
+                            .putString("bcv_pending_date", date)
+                            .apply()
+                        val oldRate = prefs.getString("bcv_rate", null)?.toDoubleOrNull()
+                        val oldDate = parseRateDate(prefs.getString("bcv_rate_date", "").orEmpty())
+                        if (oldRate != null && oldRate > 0 && oldDate != null &&
+                            !oldDate.isAfter(today) &&
+                            java.time.temporal.ChronoUnit.DAYS.between(oldDate, today) in 0..3) {
+                            rate = oldRate
+                            date = prefs.getString("bcv_rate_date", date).orEmpty()
+                        } else {
+                            error = "La tasa para mañana ($date) está publicada; se activa a medianoche de Venezuela."
+                        }
+                    }
+                    effectiveDate == today -> {
+                        rate = candidate
+                        prefs.edit().remove("bcv_pending_rate").remove("bcv_pending_date").apply()
+                    }
+                    !effectiveDate.isAfter(today) && ageDays in 0..3 -> {
+                        rate = candidate
+                    }
+                    else -> throw IllegalStateException("Fecha de vigencia inesperada ($date).")
                 }
-                rate = candidate
             } catch (e: Exception) {
                 error = e.message ?: "No se pudo consultar la tasa."
             } finally {
                 connection?.disconnect()
             }
+
             runOnUiThread {
                 if (rate != null) {
                     bcvRate.setText(rate.toString())
                     rateVerifiedToday = true
-                    getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
-                        .putString("bcv_rate", rate.toString()).apply()
-                    val today = LocalDate.now(ZoneId.of("America/Caracas"))
-                    rateStatus.text = if (parseRateDate(date) == today) {
-                        "✓ Tasa BCV vigente hoy · $date · Fuente: BCV Today"
+                    val effective = parseRateDate(date)
+                    val currentDate = LocalDate.now(caracasZone)
+                    prefs.edit()
+                        .putString("bcv_rate", rate.toString())
+                        .putString("bcv_rate_date", date)
+                        .apply()
+                    rateStatus.text = if (effective == currentDate) {
+                        "✓ Tasa BCV vigente hoy · Fecha valor: $date · Fuente: BCV Today"
                     } else {
-                        "✓ Última tasa BCV publicada · Fecha valor: $date · Fuente: BCV Today"
+                        "✓ Última tasa oficial disponible · Fecha valor: $date · Se conserva hasta la próxima vigencia."
                     }
                     rateStatus.setTextColor(green)
                     calculateTotal()
                     if (::balancesStatus.isInitialized) refreshBalanceSummary()
                 } else {
-                    bcvRate.setText("")
-                    rateVerifiedToday = false
-                    rateStatus.text = "No se pudo validar la tasa vigente: $error"
-                    rateStatus.setTextColor(Color.rgb(183, 75, 52))
-                    result.text = "No calculamos con una tasa de otro día. Intenta actualizar más tarde."
+                    val cachedRate = prefs.getString("bcv_rate", null)?.toDoubleOrNull()
+                    val cachedDate = prefs.getString("bcv_rate_date", "").orEmpty()
+                    val cachedEffective = parseRateDate(cachedDate)
+                    val currentDate = LocalDate.now(caracasZone)
+                    val cachedAge = cachedEffective?.let {
+                        java.time.temporal.ChronoUnit.DAYS.between(it, currentDate)
+                    }
+                    if (cachedRate != null && cachedRate > 0 && cachedAge != null && cachedAge in 0..3) {
+                        bcvRate.setText(cachedRate.toString())
+                        rateVerifiedToday = true
+                        rateStatus.text = "✓ Se conserva la última tasa válida · Fecha valor: $cachedDate. Próxima consulta automática en 15 min."
+                        rateStatus.setTextColor(green)
+                        calculateTotal()
+                    } else {
+                        rateVerifiedToday = false
+                        rateStatus.text = "No hay una tasa BCV vigente validada: $error"
+                        rateStatus.setTextColor(Color.rgb(255, 190, 92))
+                        result.text = "No calculamos hasta obtener una tasa BCV válida."
+                    }
                     if (::balancesStatus.isInitialized) refreshBalanceSummary()
                 }
             }
