@@ -182,15 +182,15 @@ class MainActivity : Activity() {
             }
             override fun afterTextChanged(s: Editable?) { }
         })
-        amount.setText("")
-        amount.hint = "0 USD — escribe el monto que deseas comprar"
+        amount.setText("60")
+        amount.hint = "Escribe el monto que deseas comprar en USD"
         amountCard.addView(amount, fullWidth())
         commissionCheckBox = CheckBox(this).apply {
             text = "Incluir comisión del 0,5 %"
             textSize = 12f
             setTextColor(Color.WHITE)
             isChecked = getSharedPreferences("bdv_state", MODE_PRIVATE)
-                .getBoolean("commission_enabled", false)
+                .getBoolean("commission_enabled", true)
             setOnCheckedChangeListener { _, checked ->
                 getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
                     .putBoolean("commission_enabled", checked).apply()
@@ -748,7 +748,7 @@ class MainActivity : Activity() {
         totalCompra.text = "→  ${fmt.format(requested)} USD"
         totalEquivalente.text = "→  Bs. ${fmt.format(baseVes)}"
         totalComision.text = "→  Bs. ${fmt.format(feeVes)}"
-        totalComision.parent?.visibility = if (commissionEnabled) View.VISIBLE else View.GONE
+        (totalComision.parent as? View)?.visibility = if (commissionEnabled) View.VISIBLE else View.GONE
         totalSaldo.text = "→  Bs. ${fmt.format(totalVes)}"
         result.text = warning.trim()
     }
