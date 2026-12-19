@@ -1126,6 +1126,12 @@ class BdvAccessibilityService : AccessibilityService() {
                 node.getBoundsInScreen(bounds)
                 "${bounds.flattenToString()}|${node.text}|${node.contentDescription}"
             }
+            // A generic "Compra" word is not enough: require evidence of the
+            // actual Divisas submenu (its sibling Venta/Retiro labels). This
+            // prevents tapping a purchase/history item elsewhere on the screen.
+            val hasVentaSibling = menuLabels.any { it == "venta" || it == "venta de divisas" }
+            val hasRetiroSibling = menuLabels.any { it == "retiro" || it == "retiro de divisas" }
+            val isDivisasSubmenu = hasVentaSibling && hasRetiroSibling
             val formVisible = run {
                 val labels = mutableListOf<String>()
                 fun collect(node: AccessibilityNodeInfo?) {
@@ -1151,7 +1157,7 @@ class BdvAccessibilityService : AccessibilityService() {
 
             // La única acción permitida aquí es Compra. La presencia de
             // Venta/Retiro no forma parte de la condición ni genera clics.
-            val compraVisibleInBottomMenu = unique.size == 1
+            val compraVisibleInBottomMenu = unique.size == 1 && isDivisasSubmenu
             if (compraVisibleInBottomMenu) {
                 val labelNode = unique.first()
                 val bounds = android.graphics.Rect()
