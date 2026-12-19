@@ -946,11 +946,8 @@ class BdvAccessibilityService : AccessibilityService() {
         configuredTarget: Double?,
         afterMechanismClosed: Boolean
     ): Double? {
-        // Primera apertura: usar exactamente el monto indicado en la pantalla inicial.
-        // Después de "Mecanismo cerrado": consultar con 250 USD y, al leer
-        // "Monto máximo por compra", escoger 300 si máximo y saldo lo permiten;
-        // de lo contrario, 250 si ambos lo permiten.
-        val secondOpening = prefs.getBoolean("second_opening_cycle", false)
+        // En cualquier apertura, primera o segunda, el usuario decide el monto
+        // en la pantalla principal. El servicio nunca lo sustituye ni lo calcula.
         val currentBdvLimit = prefs.getString("limit_usd", null)
             ?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
         val balanceLabel = prefs.getString("visible_balance_ves", null).orEmpty()
@@ -970,25 +967,10 @@ class BdvAccessibilityService : AccessibilityService() {
             return null
         }
         val availableUsd = balance / rate
-        val requested = if (!secondOpening) {
-            configuredTarget?.takeIf { it.isFinite() && it > 0 } ?: run {
-                prefs.edit().putString("last_service_status",
-                    "Falta indicar el monto en USD en la pantalla inicial.").apply()
-                return null
-            }
-        } else if (currentBdvLimit == null) {
-            // Importe de consulta: hasta 250 USD, sin superar el saldo equivalente.
-            minOf(250.0, availableUsd).let { kotlin.math.floor(it * 100.0) / 100.0 }
-        } else {
-            // Segunda apertura: aprovechar el máximo real permitido, con tope de 300 USD.
-            // Si BDV permite 100 o 50, usar ese importe; nunca forzar 250.
-            minOf(300.0, currentBdvLimit, availableUsd)
-                .let { kotlin.math.floor(it * 100.0) / 100.0 }
-                .takeIf { it > 0.0 } ?: run {
-                    prefs.edit().putString("last_service_status",
-                        "El saldo o el máximo por compra no permite un importe positivo. No se enviará la compra.").apply()
-                    return null
-                }
+        val requested = configuredTarget?.takeIf { it.isFinite() && it > 0 } ?: run {
+            prefs.edit().putString("last_service_status",
+                "Indica el monto exacto en USD en la pantalla principal antes de pulsar START.").apply()
+            return null
         }
         if (requested > availableUsd + 0.000001) {
             prefs.edit().putString("last_service_status",
