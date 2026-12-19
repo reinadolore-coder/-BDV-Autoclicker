@@ -990,12 +990,13 @@ class BdvAccessibilityService : AccessibilityService() {
         }
         if (formVisible) return
         val hasDivisas = labels.any { it.trim().equals("Divisas", true) }
-        val compraLabel = labels.firstOrNull { isCompraLabel(it) }
-        val hasCompra = compraLabel != null
-        val target = when {
-            hasDivisas && !lastClickedTarget.equals("Divisas", true) -> "Divisas"
-            lastClickedTarget.equals("Divisas", true) && hasCompra -> compraLabel
-            else -> null
+        // Compra is NEVER clicked through this generic fallback. Its only
+        // permitted paths are the dedicated bottom-navigation watcher and
+        // OCR after validating the label's position in the bottom strip.
+        val target = if (hasDivisas && !lastClickedTarget.equals("Divisas", true)) {
+            "Divisas"
+        } else {
+            null
         } ?: return
         if (clickUniqueExactLabel(root, target)) {
             lastClickedTarget = target
