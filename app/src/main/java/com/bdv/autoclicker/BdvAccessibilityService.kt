@@ -571,7 +571,8 @@ class BdvAccessibilityService : AccessibilityService() {
         // caused repeated taps on Divisas/Compra when BDV ignored an action.
         if (lastClickedTarget.isNotBlank() && labels.isNotEmpty() &&
             labels.none { it.trim().equals(lastClickedTarget, ignoreCase = true) } &&
-            !(lastClickedTarget.equals("Divisas", ignoreCase = true) && hasCompraAccessibilityLabel)) {
+            !(lastClickedTarget.equals("Divisas", ignoreCase = true) &&
+                (hasCompraAccessibilityLabel || compraEnableWatchActive))) {
             lastClickedTarget = ""
             lastNavigationClickAt = 0L
         }
