@@ -445,10 +445,12 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         val ves = prefs.getString("selected_origin_account_label", null)
         val usd = prefs.getString("selected_destination_account_label", null)
-        originAccountStatus.text = ves?.let { "Cuenta en bolívares: $it" }
-            ?: "Cuenta en bolívares: esperando lectura de BDV al iniciar sesión."
-        destinationAccountStatus.text = usd?.let { "Cuenta en dólares: $it" }
-            ?: "Cuenta en dólares: esperando lectura de BDV al iniciar sesión."
+        // Identificadores de respaldo configurados por la persona. No se inventa
+        // ningún saldo: el importe real solo se muestra cuando BDV lo expone.
+        originAccountStatus.text = "Saldo Cuenta Corriente (01020097)" +
+            (ves?.let { "\nCuenta detectada en BDV: $it" } ?: "\nCuenta de respaldo guardada; saldo pendiente de lectura en BDV.")
+        destinationAccountStatus.text = "Saldo Cuenta USD (01021605)" +
+            (usd?.let { "\nCuenta detectada en BDV: $it" } ?: "\nCuenta de respaldo guardada; saldo pendiente de lectura en BDV.")
     }
 
     private fun launchBdv() {
@@ -460,8 +462,6 @@ class MainActivity : Activity() {
             .remove("limit_usd")
             .remove("visible_balance_ves")
             .remove("visible_balance_usd")
-            .remove("selected_origin_account_label")
-            .remove("selected_destination_account_label")
             .remove("origin_account_match")
             .remove("destination_account_match")
             .putLong("session_token", getSharedPreferences("bdv_state", MODE_PRIVATE).getLong("session_token", 0L) + 1L)
