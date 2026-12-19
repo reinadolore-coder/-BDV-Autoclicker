@@ -260,6 +260,20 @@ class BdvAccessibilityService : AccessibilityService() {
         collect(root)
         val joined = labels.joinToString(" ").lowercase()
 
+        // Este aviso es un límite diario, no un éxito ni un error transitorio.
+        // Se detiene el bot para que la persona decida cómo continuar.
+        if (joined.contains("excediste el límite de tu compra diaria") ||
+            joined.contains("excediste el limite de tu compra diaria")) {
+            prefs.edit().putBoolean("automation_active", false)
+                .putString("last_service_status", "BDV indicó que excediste el límite diario. Bot detenido; no se intentará otra compra.").apply()
+            updateFloatingButton()
+            if (lastNotice != "daily_limit") {
+                lastNotice = "daily_limit"
+                Toast.makeText(this, "BDV indicó que excediste el límite diario. Bot detenido.", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+
         // Read only the visible, non-editable "Saldo disponible" labels from BDV.
         // Keep the two currencies separate and never inspect editable account fields.
         val visibleBalances = labels.map { it.trim().replace(Regex("""\s+"""), " ") }
