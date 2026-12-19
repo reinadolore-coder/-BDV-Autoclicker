@@ -571,7 +571,7 @@ class BdvAccessibilityService : AccessibilityService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             (vesBalance == null || usdBalance == null) &&
             !purchaseFormVisible) {
-            requestOcrNavigation(packageName, allowNavigationTaps = false)
+            requestOcrNavigation(packageName, allowNavigationTapsRequested = false)
         }
 
         // Si START está pausado, terminamos después de actualizar los saldos.
@@ -637,7 +637,7 @@ class BdvAccessibilityService : AccessibilityService() {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             requestOcrNavigation(
                 packageName,
-                allowNavigationTaps = !amountScreenNeedsOcr && !probeNeedsLimitOcr
+                allowNavigationTapsRequested = !amountScreenNeedsOcr && !probeNeedsLimitOcr
             )
         }
         // Keep a successful tap latched while its label remains on the same
