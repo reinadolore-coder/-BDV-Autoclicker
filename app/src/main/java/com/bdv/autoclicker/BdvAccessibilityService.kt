@@ -56,6 +56,12 @@ class BdvAccessibilityService : AccessibilityService() {
     private var lastDeviceBlockNotice = ""
     private var overlayWindowManager: WindowManager? = null
     private var floatingStartButton: Button? = null
+    private var floatingStartParams: WindowManager.LayoutParams? = null
+    private var dragDownRawX = 0f
+    private var dragDownRawY = 0f
+    private var dragStartX = 0
+    private var dragStartY = 0
+    private var floatingButtonDragged = false
     private var ocrInFlight = false
     private var lastOcrTapTarget = ""
     private var lastOcrTapAt = 0L
@@ -90,13 +96,21 @@ class BdvAccessibilityService : AccessibilityService() {
             setOnClickListener {
                 val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
                 val activate = !prefs.getBoolean("automation_active", false)
-                prefs.edit().putBoolean("automation_active", activate).apply()
-                text = if (activate) "PAUSAR BOT" else "START"
+                prefs.edit()
+                    .putBoolean("automation_active", activate)
+                    .putString(
+                        "last_service_status",
+                        if (activate) "START pulsado. Comprobando la pantalla actual de Banco de Venezuela."
+                        else "Automatización pausada desde el botón flotante."
+                    ).apply()
+                updateFloatingButton()
                 if (activate) {
-                    // Inspect the current BDV window now; do not wait for a new event.
                     mainHandler.post {
-                        val activePackage = rootInActiveWindow?.packageName?.toString()
-                        if (!activePackage.isNullOrBlank()) {
+                        val activeRoot = rootInActiveWindow
+                        val activePackage = activeRoot?.packageName?.toString()
+                        val expected = prefs.getString("bdv_package", "").orEmpty()
+                        if (!activePackage.isNullOrBlank() &&
+                            isExpectedBdvWindow(activePackage, expected)) {
                             val initialEvent = AccessibilityEvent.obtain(
                                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
                             )
@@ -107,19 +121,28 @@ class BdvAccessibilityService : AccessibilityService() {
                                 initialEvent.recycle()
                             }
                         } else {
-                            getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
-                                .putString("last_service_status", "START activado; esperando una ventana accesible de BDV.")
-                                .apply()
+                            prefs.edit().putBoolean("automation_active", false)
+                                .putString(
+                                    "last_service_status",
+                                    "START no pudo leer una ventana activa de BDV. Abre el banco y vuelve a pulsar START."
+                                ).apply()
+                            updateFloatingButton()
+                            Toast.makeText(
+                                this@BdvAccessibilityService,
+                                "No se detecta una pantalla accesible de BDV. Bot pausado.",
+                                Toast.LENGTH_LONG
+                            ).show()
                         }
                     }
                 }
                 Toast.makeText(
                     this@BdvAccessibilityService,
-                    if (activate) "Bot activado. Esperando controles de BDV." else "Bot pausado.",
+                    if (activate) "START activado: buscando Divisas." else "Bot pausado.",
                     Toast.LENGTH_SHORT
                 ).show()
             }
         }
+        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -129,13 +152,56 @@ class BdvAccessibilityService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.END
-            x = dp(10)
-            y = dp(115)
+            x = prefs.getInt("floating_start_x", dp(10)).coerceAtLeast(0)
+            y = prefs.getInt("floating_start_y", dp(115)).coerceAtLeast(0)
+        }
+        button.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    dragDownRawX = event.rawX
+                    dragDownRawY = event.rawY
+                    dragStartX = params.x
+                    dragStartY = params.y
+                    floatingButtonDragged = false
+                    true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - dragDownRawX
+                    val dy = event.rawY - dragDownRawY
+                    val threshold = android.view.ViewConfiguration.get(this).scaledTouchSlop
+                    if (kotlin.math.abs(dx) > threshold || kotlin.math.abs(dy) > threshold) {
+                        floatingButtonDragged = true
+                    }
+                    if (floatingButtonDragged) {
+                        params.x = (dragStartX - dx.toInt()).coerceAtLeast(0)
+                        params.y = (dragStartY + dy.toInt()).coerceAtLeast(0)
+                        try { wm.updateViewLayout(view, params) } catch (_: Exception) { }
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    if (floatingButtonDragged) {
+                        prefs.edit()
+                            .putInt("floating_start_x", params.x)
+                            .putInt("floating_start_y", params.y)
+                            .apply()
+                    } else {
+                        view.performClick()
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    floatingButtonDragged = false
+                    true
+                }
+                else -> false
+            }
         }
         try {
             wm.addView(button, params)
             overlayWindowManager = wm
             floatingStartButton = button
+            floatingStartParams = params
             updateFloatingButton()
         } catch (_: Exception) {
             floatingStartButton = null
@@ -156,6 +222,7 @@ class BdvAccessibilityService : AccessibilityService() {
         val button = floatingStartButton ?: return
         try { overlayWindowManager?.removeView(button) } catch (_: Exception) { }
         floatingStartButton = null
+        floatingStartParams = null
         overlayWindowManager = null
     }
 
