@@ -206,6 +206,28 @@ class BdvAccessibilityService : AccessibilityService() {
             }
             collectPromptLabels(systemRoot)
             val promptText = promptLabels.joinToString(" ").lowercase()
+            // Save a read-only signature of the BDV window behind the system
+            // prompt when Android exposes it. This prevents treating a merely
+            // dismissed/cancelled prompt as a successful authentication.
+            val expectedForBiometric = prefs.getString("bdv_package", "").orEmpty()
+            val bdvBehindPrompt = windows.asSequence().mapNotNull { it.root }
+                .firstOrNull { isExpectedBdvWindow(it.packageName?.toString(), expectedForBiometric) }
+            if (bdvBehindPrompt != null) {
+                val backgroundLabels = mutableListOf<String>()
+                fun collectBackground(node: AccessibilityNodeInfo?) {
+                    if (node == null || backgroundLabels.size >= 100) return
+                    if (!node.isEditable) {
+                        node.text?.toString()?.takeIf { it.isNotBlank() }?.let(backgroundLabels::add)
+                        node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let(backgroundLabels::add)
+                    }
+                    for (i in 0 until node.childCount) collectBackground(node.getChild(i))
+                }
+                collectBackground(bdvBehindPrompt)
+                prefs.edit().putString(
+                    "biometric_origin_signature",
+                    backgroundLabels.joinToString("|").lowercase().take(1200)
+                ).apply()
+            }
             val biometricPrompt = listOf(
                 "fingerprint", "touch the sensor", "touch sensor", "use fingerprint",
                 "huella", "sensor de huella", "biométr", "biometric"
@@ -278,6 +300,14 @@ class BdvAccessibilityService : AccessibilityService() {
             prefs.edit().putString("last_service_status", "BDV emitió un evento, pero Android no entregó la ventana accesible.").apply()
             return
         }
+        if (prefs.getBoolean("biometric_prompt_pending", false) &&
+            !isExpectedBdvWindow(root.packageName?.toString(), expectedPackage.orEmpty())) {
+            prefs.edit().putString(
+                "last_service_status",
+                "La ventana biométrica sigue delante de BDV. Esperando sin ejecutar clics."
+            ).apply()
+            return
+        }
         prefs.edit().putString("last_service_status", "Ventana BDV detectada; analizando controles visibles.").apply()
         val labels = mutableListOf<String>()
 
@@ -329,11 +359,28 @@ class BdvAccessibilityService : AccessibilityService() {
                 Toast.makeText(this, "Huella no validada. Bot detenido por seguridad.", Toast.LENGTH_LONG).show()
                 return
             }
+            val originSignature = prefs.getString("biometric_origin_signature", "").orEmpty()
+            val currentSignature = labels.joinToString("|").lowercase().take(1200)
+            val screenAdvanced = originSignature.isNotBlank() &&
+                currentSignature.isNotBlank() && currentSignature != originSignature
             prefs.edit()
                 .putBoolean("biometric_prompt_pending", false)
-                .putString("last_service_status", "La pantalla biométrica se cerró y BDV volvió al primer plano. Reanudando la navegación permitida; la confirmación final sigue siendo manual.")
+                .remove("biometric_origin_signature")
                 .apply()
-            Toast.makeText(this, "Autenticación cerrada; retomando el flujo de BDV.", Toast.LENGTH_SHORT).show()
+            if (!screenAdvanced) {
+                prefs.edit()
+                    .putBoolean("automation_active", false)
+                    .putString("last_service_status", "La ventana biométrica se cerró, pero BDV no mostró un cambio de pantalla verificable. Bot detenido por seguridad; verifica el resultado y pulsa START si corresponde.")
+                    .apply()
+                updateFloatingButton()
+                Toast.makeText(this, "No pude verificar que BDV aceptó la huella. Bot detenido; revisa el banco.", Toast.LENGTH_LONG).show()
+                return
+            }
+            prefs.edit().putString(
+                "last_service_status",
+                "BDV mostró un cambio de pantalla después de la autenticación. Reanudando solo los pasos permitidos; la confirmación final sigue siendo manual."
+            ).apply()
+            Toast.makeText(this, "BDV avanzó después de la autenticación; retomando el flujo.", Toast.LENGTH_SHORT).show()
         }
 
         if (handleInsufficientBalance(prefs, root, joined)) return
