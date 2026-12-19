@@ -188,6 +188,41 @@ class BdvAccessibilityService : AccessibilityService() {
         // The launcher stores the exact package it opened. Prefer that identity
         // over guessing from a package-name substring (BDV may use a wrapper).
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+
+        // Android's biometric dialog is owned by SystemUI, not by the BDV app.
+        // Observe only public prompt labels; never read fingerprint data or
+        // interact with the system authentication dialog.
+        val isSystemUi = packageName.contains("systemui", ignoreCase = true)
+        if (isSystemUi && prefs.getBoolean("automation_active", false)) {
+            val systemRoot = rootInActiveWindow
+            val promptLabels = mutableListOf<String>()
+            fun collectPromptLabels(node: AccessibilityNodeInfo?) {
+                if (node == null || promptLabels.size >= 60) return
+                if (!node.isEditable) {
+                    node.text?.toString()?.takeIf { it.isNotBlank() }?.let(promptLabels::add)
+                    node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let(promptLabels::add)
+                }
+                for (i in 0 until node.childCount) collectPromptLabels(node.getChild(i))
+            }
+            collectPromptLabels(systemRoot)
+            val promptText = promptLabels.joinToString(" ").lowercase()
+            val biometricPrompt = listOf(
+                "fingerprint", "touch the sensor", "touch sensor", "use fingerprint",
+                "huella", "sensor de huella", "biométr", "biometric"
+            ).any { promptText.contains(it) }
+            if (biometricPrompt) {
+                val firstPromptEvent = !prefs.getBoolean("biometric_prompt_pending", false)
+                prefs.edit()
+                    .putBoolean("biometric_prompt_pending", true)
+                    .putString("last_service_status", "Autenticación biométrica de Android detectada. Coloca tu huella en el sensor; el bot está esperando y no tocará el diálogo.")
+                    .apply()
+                if (firstPromptEvent) {
+                    Toast.makeText(this, "Banco solicita tu huella. Coloca el dedo; el bot esperará.", Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
+
         val sessionToken = prefs.getLong("session_token", 0L)
         if (sessionToken != lastSessionToken) {
             lastSessionToken = sessionToken
@@ -261,6 +296,46 @@ class BdvAccessibilityService : AccessibilityService() {
 
         collect(root)
         val joined = labels.joinToString(" ").lowercase()
+
+        val bdvBiometricPrompt = listOf(
+            "huella", "biométr", "biometric", "fingerprint", "coloque el dedo",
+            "coloca tu dedo", "autenticación biométrica"
+        ).any { joined.contains(it) }
+        if (bdvBiometricPrompt) {
+            val firstPromptEvent = !prefs.getBoolean("biometric_prompt_pending", false)
+            prefs.edit()
+                .putBoolean("biometric_prompt_pending", true)
+                .putString("last_service_status", "BDV solicita autenticación biométrica. Coloca tu huella; el bot espera sin pulsar controles.")
+                .apply()
+            if (firstPromptEvent) {
+                Toast.makeText(this, "BDV solicita tu huella. Coloca el dedo para continuar.", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+
+        if (prefs.getBoolean("biometric_prompt_pending", false)) {
+            val authFailure = listOf(
+                "no se reconoció", "no se reconocio", "inténtalo de nuevo",
+                "intentelo de nuevo", "huella incorrecta", "autenticación cancelada",
+                "autenticacion cancelada", "cancelado"
+            ).any { joined.contains(it) }
+            if (authFailure) {
+                prefs.edit()
+                    .putBoolean("biometric_prompt_pending", false)
+                    .putBoolean("automation_active", false)
+                    .putString("last_service_status", "La autenticación biométrica falló o fue cancelada. Bot detenido; vuelve a autenticarte y pulsa START.")
+                    .apply()
+                updateFloatingButton()
+                Toast.makeText(this, "Huella no validada. Bot detenido por seguridad.", Toast.LENGTH_LONG).show()
+                return
+            }
+            prefs.edit()
+                .putBoolean("biometric_prompt_pending", false)
+                .putString("last_service_status", "La pantalla biométrica se cerró y BDV volvió al primer plano. Reanudando la navegación permitida; la confirmación final sigue siendo manual.")
+                .apply()
+            Toast.makeText(this, "Autenticación cerrada; retomando el flujo de BDV.", Toast.LENGTH_SHORT).show()
+        }
+
         if (handleInsufficientBalance(prefs, root, joined)) return
 
         // Este aviso es un límite diario, no un éxito ni un error transitorio.
