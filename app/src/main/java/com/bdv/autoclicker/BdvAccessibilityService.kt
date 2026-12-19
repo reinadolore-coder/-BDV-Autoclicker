@@ -975,34 +975,17 @@ class BdvAccessibilityService : AccessibilityService() {
         compraEnableWatchActive = true
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         var attempts = 0
-        val maxAttempts = 20
         val menuLabels = linkedSetOf<String>()
 
+        // Reintento continuo mientras START siga activo. Nunca cerrar el menú
+        // ni reiniciar Divisas por agotar un contador: eso podía dejar el bot
+        // atrapado alternando entre abrir y cerrar el submenú.
         fun retryOrRestart(root: AccessibilityNodeInfo, retry: () -> Unit) {
-            if (attempts >= maxAttempts) {
-                val closed = clickUniqueExactLabel(root, "Divisas")
-                prefs.edit().putString(
-                    "last_service_status",
-                    "Compra no abrió tras $maxAttempts intentos. Cierre del submenú: $closed; reiniciando desde Divisas."
-                ).apply()
-                lastClickedTarget = ""
-                lastActionKey = ""
-                lastActionScreenSignature = ""
-                lastNavigationClickAt = 0L
+            if (!prefs.getBoolean("automation_active", false)) {
                 compraEnableWatchActive = false
-                mainHandler.postDelayed({
-                    val activeRoot = rootInActiveWindow
-                    val activePackage = activeRoot?.packageName?.toString()
-                    if (prefs.getBoolean("automation_active", false) &&
-                        isExpectedBdvWindow(activePackage, expectedPackage)) {
-                        val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
-                        event.packageName = activePackage
-                        try { onAccessibilityEvent(event) } finally { event.recycle() }
-                    }
-                }, 700L)
-            } else {
-                mainHandler.postDelayed({ retry() }, 500L)
+                return
             }
+            mainHandler.postDelayed({ retry() }, 250L)
         }
 
         fun inspect() {
@@ -1111,7 +1094,7 @@ class BdvAccessibilityService : AccessibilityService() {
 
                     prefs.edit().putString(
                         "last_service_status",
-                        "Compra ACTION_CLICK devolvió $selectorClickResult (intento $attempts/$maxAttempts)."
+                        "Compra ACTION_CLICK devolvió $selectorClickResult; se seguirá comprobando."
                     ).apply()
                     // If the clickable container is disabled, wait for BDV to enable it.
                     // If no clickable container exists, the visible text itself must be enabled.
@@ -1119,7 +1102,7 @@ class BdvAccessibilityService : AccessibilityService() {
                         (!clickableAncestorFound && !labelNode.isEnabled)) {
                         prefs.edit().putString(
                             "last_service_status",
-                            "Compra deshabilitada por BDV; reintento $attempts/$maxAttempts en 0,5 s."
+                            "Compra deshabilitada por BDV; nuevo intento en 0,25 s."
                         ).apply()
                         retryOrRestart(root) { inspect() }
                         return
@@ -1156,8 +1139,8 @@ class BdvAccessibilityService : AccessibilityService() {
             }
 
             if (expandedMenu && unique.size > 1) {
-                prefs.edit().putString("last_service_status", "BDV muestra varios rótulos Compra; no se pulsa para evitar una opción equivocada.").apply()
-                compraEnableWatchActive = false
+                prefs.edit().putString("last_service_status", "BDV muestra varios rótulos Compra; no se pulsa mientras exista ambigüedad. Se seguirá vigilando.").apply()
+                retryOrRestart(root) { inspect() }
                 return
             }
             // El menú aún no está completamente desplegado: reexaminar pronto.
