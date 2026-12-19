@@ -989,19 +989,19 @@ class BdvAccessibilityService : AccessibilityService() {
         }
         if (requested > availableUsd + 0.000001) {
             prefs.edit().putString("last_service_status",
-                "El monto requerido (\${requested} USD) supera el equivalente del saldo disponible (\${String.format(Locale.US, "%.2f", availableUsd)} USD). No se enviará la compra.").apply()
+                "El monto requerido (${requested} USD) supera el equivalente del saldo disponible (${String.format(Locale.US, "%.2f", availableUsd)} USD). No se enviará la compra.").apply()
             return null
         }
         if (currentBdvLimit != null && requested > currentBdvLimit + 0.000001) {
             prefs.edit().putString("last_service_status",
-                "El monto requerido (\${requested} USD) supera el máximo vigente de BDV (\${currentBdvLimit} USD). No se enviará la compra.").apply()
+                "El monto requerido (${requested} USD) supera el máximo vigente de BDV (${currentBdvLimit} USD). No se enviará la compra.").apply()
             return null
         }
         return requested
     }
 
     /**
-     * Ante un rechazo explícito de saldo, baja al siguiente importe de prueba.
+     * Ante un rechazo explícito de saldo, detiene el bot y solicita un nuevo monto.
      * Nunca reenvía el mismo monto ni intenta atravesar una pantalla de revisión.
      */
     private fun handleInsufficientBalance(
