@@ -174,11 +174,12 @@ class BdvAccessibilityService : AccessibilityService() {
 
         val packageName = event.packageName?.toString() ?: return
         if (packageName == this.packageName) {
-            // Events emitted by our accessibility overlay also carry our package.
-            // Do not remove the floating control while BDV remains the active window.
-            val foregroundPackage = rootInActiveWindow?.packageName?.toString()
-            if (foregroundPackage == this.packageName) {
-                removeFloatingStartButton()
+            // El clic del propio botón flotante también genera eventos con el
+            // paquete de esta app. Ignorarlos evita que START se quite a sí mismo.
+            // Solo retirar el overlay cuando se abre realmente nuestra Activity.
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                val foregroundPackage = rootInActiveWindow?.packageName?.toString()
+                if (foregroundPackage == this.packageName) removeFloatingStartButton()
             }
             return
         }
