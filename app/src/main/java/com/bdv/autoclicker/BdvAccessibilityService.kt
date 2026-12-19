@@ -528,9 +528,9 @@ class BdvAccessibilityService : AccessibilityService() {
         // selector label, open that selector, then choose only one visible option
         // whose account type clearly matches. No account number is hardcoded.
         if (!unexpectedError && !mechanismClosed) {
-            val originSelector = listOf("Cuenta a debitar", "Cuenta de origen", "Cuenta origen")
+            val originSelector = listOf("Cuenta a debitar", "Cuenta de origen", "Cuenta origen", "Cuenta en bolívares a debitar", "Cuenta en bolivares a debitar")
                 .firstOrNull { wanted -> labels.any { it.trim().trimEnd(':').equals(wanted, ignoreCase = true) } }
-            val destinationSelector = listOf("Cuenta destino", "Cuenta de destino")
+            val destinationSelector = listOf("Cuenta destino", "Cuenta de destino", "Cuenta en dólares de destino", "Cuenta en dolares de destino")
                 .firstOrNull { wanted -> labels.any { it.trim().trimEnd(':').equals(wanted, ignoreCase = true) } }
 
             if (pendingAccountKind == null &&
