@@ -977,15 +977,18 @@ class BdvAccessibilityService : AccessibilityService() {
                 return null
             }
         } else if (currentBdvLimit == null) {
-            250.0
+            // Importe de consulta: hasta 250 USD, sin superar el saldo equivalente.
+            minOf(250.0, availableUsd).let { kotlin.math.floor(it * 100.0) / 100.0 }
         } else {
-            listOf(300.0, 250.0).firstOrNull {
-                it <= currentBdvLimit + 0.000001 && it <= availableUsd + 0.000001
-            } ?: run {
-                prefs.edit().putString("last_service_status",
-                    "El máximo por compra o el saldo no permite ni 250 USD en esta apertura. No se enviará la compra.").apply()
-                return null
-            }
+            // Segunda apertura: aprovechar el máximo real permitido, con tope de 300 USD.
+            // Si BDV permite 100 o 50, usar ese importe; nunca forzar 250.
+            minOf(300.0, currentBdvLimit, availableUsd)
+                .let { kotlin.math.floor(it * 100.0) / 100.0 }
+                .takeIf { it > 0.0 } ?: run {
+                    prefs.edit().putString("last_service_status",
+                        "El saldo o el máximo por compra no permite un importe positivo. No se enviará la compra.").apply()
+                    return null
+                }
         }
         if (requested > availableUsd + 0.000001) {
             prefs.edit().putString("last_service_status",
