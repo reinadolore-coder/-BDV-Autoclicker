@@ -122,15 +122,19 @@ class BdvAccessibilityService : AccessibilityService() {
                                 initialEvent.recycle()
                             }
                         } else {
-                            prefs.edit().putBoolean("automation_active", false)
+                            // No apagar START por un retraso momentáneo del árbol de accesibilidad.
+                            // La automatización permanece armada; los próximos eventos de BDV
+                            // volverán a intentar leer la ventana. Sin ventana exacta no se toca nada.
+                            prefs.edit()
+                                .putBoolean("automation_active", true)
                                 .putString(
                                     "last_service_status",
-                                    "START no pudo leer una ventana activa de BDV. Abre el banco y vuelve a pulsar START."
+                                    "START activo. Esperando a que Android entregue la ventana accesible de BDV; no se han enviado clics."
                                 ).apply()
                             updateFloatingButton()
                             Toast.makeText(
                                 this@BdvAccessibilityService,
-                                "No se detecta una pantalla accesible de BDV. Bot pausado.",
+                                "START sigue activo. Esperando la pantalla de BDV.",
                                 Toast.LENGTH_LONG
                             ).show()
                         }
@@ -552,6 +556,14 @@ class BdvAccessibilityService : AccessibilityService() {
                     .putBoolean("bdv_logged_in", false)
             }
             edit.apply()
+        }
+
+        // La lectura de saldos continúa incluso con START pausado. Si BDV dibuja
+        // las cifras fuera del árbol accesible, OCR solo lectura intenta extraerlas.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            (!hasVesAccountHeading || !hasUsdAccountHeading) &&
+            !purchaseFormVisible) {
+            requestOcrNavigation(packageName, allowNavigationTaps = false)
         }
 
         // Si START está pausado, terminamos después de actualizar los saldos.
@@ -1487,16 +1499,51 @@ class BdvAccessibilityService : AccessibilityService() {
                                     val activePackage = rootInActiveWindow?.packageName?.toString()
                                     // OCR is asynchronous. Never dispatch a delayed tap if the
                                     // user paused the bot or left the configured BDV app meanwhile.
-                                    if (!prefs.getBoolean("automation_active", false) ||
-                                        !isExpectedBdvWindow(activePackage, expectedPackage)) {
-                                        prefs.edit().putString(
-                                            "last_service_status",
-                                            "Toque OCR cancelado: BDV ya no está al frente o el bot está pausado."
-                                        ).apply()
+                                    if (!isExpectedBdvWindow(activePackage, expectedPackage)) {
                                         return@addOnSuccessListener
                                     }
                                     val lines = result.textBlocks.flatMap { it.lines }
                                     val ocrMessage = result.text.lowercase()
+
+                                    // OCR de solo lectura para saldos que BDV dibuja como imagen/canvas.
+                                    // Solo se guardan cifras cuando la pantalla identifica expresamente
+                                    // la cuenta correspondiente y no parece ser el formulario de compra.
+                                    val ocrPurchaseForm = listOf(
+                                        "cuenta a debitar", "cuenta destino", "destino de los fondos",
+                                        "monto máximo", "monto maximo"
+                                    ).any { ocrMessage.contains(it) }
+                                    if (!ocrPurchaseForm) {
+                                        fun balanceAfterHeading(pattern: Regex, currency: Regex): String? {
+                                            val match = pattern.find(ocrMessage) ?: return null
+                                            val nearby = ocrMessage.substring(match.range.last + 1)
+                                                .take(140)
+                                            val amountMatch = currency.find(nearby)
+                                                ?: Regex("""[0-9][0-9.,]*""").find(nearby)
+                                            return amountMatch?.value?.takeIf { it.any(Char::isDigit) }
+                                        }
+                                        val vesOcr = balanceAfterHeading(
+                                            Regex("""saldo\s+cuenta\s+corriente|cuenta\s+corriente"""),
+                                            Regex("""(?:bs\.?\s*)?[0-9][0-9.,]*""")
+                                        )
+                                        val usdOcr = balanceAfterHeading(
+                                            Regex("""saldo\s+cuenta\s+usd|cuenta\s+usd"""),
+                                            Regex("""(?:\$|usd\s*)[0-9][0-9.,]*""")
+                                        )
+                                        if (vesOcr != null || usdOcr != null) {
+                                            val edit = prefs.edit()
+                                            if (vesOcr != null) edit.putString("visible_balance_ves", vesOcr)
+                                            if (usdOcr != null) edit.putString("visible_balance_usd", usdOcr)
+                                            edit.putLong("visible_balance_updated_at", System.currentTimeMillis())
+                                                .putBoolean("bdv_logged_in", true)
+                                                .putString("last_service_status", "Saldos BDV leídos mediante OCR de solo lectura.")
+                                                .apply()
+                                        }
+                                    }
+
+                                    // Los clics OCR solo se consideran si START sigue activo.
+                                    if (!prefs.getBoolean("automation_active", false)) {
+                                        return@addOnSuccessListener
+                                    }
                                     if (handleInsufficientBalance(
                                             prefs, rootInActiveWindow, ocrMessage
                                         )) return@addOnSuccessListener
@@ -1713,19 +1760,24 @@ class BdvAccessibilityService : AccessibilityService() {
         // differ, which can hit an adjacent bottom-navigation item (e.g. Tarjeta).
         if (target != "Divisas" && target != "Compra") return
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        // El OCR reconoce el texto, pero nunca toca por coordenadas. Mantener START
+        // activo y esperar/reintentar el clic semántico cuando Android exponga el control.
         prefs.edit()
-            .putBoolean("automation_active", false)
+            .putBoolean("automation_active", true)
             .putString(
                 "last_service_status",
-                "Bot pausado por seguridad: OCR encontró $target, pero no hay un control accesible exacto. No se enviaron coordenadas para evitar tocar Tarjeta u otra opción."
+                "START activo. OCR reconoció $target; esperando el control accesible exacto. No se enviaron coordenadas ni clics aproximados."
             )
             .apply()
         updateFloatingButton()
-        Toast.makeText(
-            this,
-            "Bot pausado: no se pudo identificar el botón exacto de $target.",
-            Toast.LENGTH_LONG
-        ).show()
+        mainHandler.postDelayed({
+            val currentRoot = rootInActiveWindow
+            val currentPackage = currentRoot?.packageName?.toString()
+            if (prefs.getBoolean("automation_active", false) &&
+                isExpectedBdvWindow(currentPackage, expectedPackage)) {
+                fallbackAccessibilityNavigation(expectedPackage, true)
+            }
+        }, 700L)
     }
 
     /**
