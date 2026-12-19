@@ -769,8 +769,11 @@ class BdvAccessibilityService : AccessibilityService() {
                     label.matches(Regex("""monto\s*\(usd\)""", RegexOption.IGNORE_CASE)) ||
                     label.startsWith("Monto máximo", true)
             }
+            val hasExpandedDivisasMenu = labels.any { it.trim().equals("Venta", true) } &&
+                labels.any { it.trim().equals("Retiro", true) }
             if (!isPurchaseFormScreen &&
-                lastClickedTarget.equals("Divisas", ignoreCase = true) && hasCompra) {
+                lastClickedTarget.equals("Divisas", ignoreCase = true) &&
+                hasCompra && hasExpandedDivisasMenu) {
                 startCompraEnableWatch(packageName)
             }
             val actionTarget = when {
@@ -966,6 +969,36 @@ class BdvAccessibilityService : AccessibilityService() {
         if (compraEnableWatchActive) return
         compraEnableWatchActive = true
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        var attempts = 0
+        val maxAttempts = 12
+        val menuLabels = linkedSetOf<String>()
+
+        fun retryOrRestart(root: AccessibilityNodeInfo) {
+            if (attempts >= maxAttempts) {
+                val closed = clickUniqueExactLabel(root, "Divisas")
+                prefs.edit().putString(
+                    "last_service_status",
+                    "Compra no abrió tras $maxAttempts intentos. Cierre del submenú: $closed; reiniciando desde Divisas."
+                ).apply()
+                lastClickedTarget = ""
+                lastActionKey = ""
+                lastActionScreenSignature = ""
+                lastNavigationClickAt = 0L
+                compraEnableWatchActive = false
+                mainHandler.postDelayed({
+                    val activeRoot = rootInActiveWindow
+                    val activePackage = activeRoot?.packageName?.toString()
+                    if (prefs.getBoolean("automation_active", false) &&
+                        isExpectedBdvWindow(activePackage, expectedPackage)) {
+                        val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+                        event.packageName = activePackage
+                        try { onAccessibilityEvent(event) } finally { event.recycle() }
+                    }
+                }, 700L)
+            } else {
+                mainHandler.postDelayed({ inspect() }, 500L)
+            }
+        }
 
         fun inspect() {
             if (!prefs.getBoolean("automation_active", false) ||
@@ -980,11 +1013,14 @@ class BdvAccessibilityService : AccessibilityService() {
             }
 
             val matches = mutableListOf<AccessibilityNodeInfo>()
+            menuLabels.clear()
             fun find(node: AccessibilityNodeInfo?) {
                 if (node == null) return
                 if (!node.isEditable && node.isVisibleToUser) {
                     val text = node.text?.toString()?.trim().orEmpty()
                     val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                    if (text.isNotBlank()) menuLabels.add(text.lowercase(Locale.ROOT).trim())
+                    if (desc.isNotBlank()) menuLabels.add(desc.lowercase(Locale.ROOT).trim())
                     if (isCompraLabel(text) || isCompraLabel(desc)) {
                         val bounds = android.graphics.Rect()
                         node.getBoundsInScreen(bounds)
@@ -996,7 +1032,8 @@ class BdvAccessibilityService : AccessibilityService() {
                         // Restrict to the lower menu region, but not so low that the
                         // actual Compra row inside the sheet is filtered out.
                         if (!bounds.isEmpty && display.y > 0 &&
-                            bounds.centerY() >= (display.y * 0.72f).toInt()) {
+                            bounds.centerY() >= (display.y * 0.48f).toInt() &&
+                            bounds.centerY() <= (display.y * 0.88f).toInt()) {
                             matches.add(node)
                         }
                     }
@@ -1033,7 +1070,9 @@ class BdvAccessibilityService : AccessibilityService() {
                 return
             }
 
-            if (unique.size == 1) {
+            val expandedMenu = menuLabels.contains("venta") && menuLabels.contains("retiro")
+            if (expandedMenu && unique.size == 1) {
+                attempts++
                 val labelNode = unique.first()
                 val bounds = android.graphics.Rect()
                 labelNode.getBoundsInScreen(bounds)
@@ -1042,12 +1081,15 @@ class BdvAccessibilityService : AccessibilityService() {
                     var depth = 0
                     var clickableAncestorFound = false
                     var clickableAncestorEnabled = false
+                    var selectorClickResult = false
                     while (candidate != null && depth < 7) {
                         if (candidate.isClickable && candidate.isVisibleToUser) {
                             clickableAncestorFound = true
                             clickableAncestorEnabled = candidate.isEnabled
-                            if (candidate.isEnabled &&
-                                candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                            if (candidate.isEnabled) {
+                                selectorClickResult = candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                            }
+                            if (selectorClickResult) {
                                 lastClickedTarget = "Compra"
                                 lastActionKey = "$expectedPackage:${root.windowId}:Compra"
                                 lastActionScreenSignature = "Compra"
@@ -1062,15 +1104,19 @@ class BdvAccessibilityService : AccessibilityService() {
                         depth++
                     }
 
+                    prefs.edit().putString(
+                        "last_service_status",
+                        "Compra ACTION_CLICK devolvió $selectorClickResult (intento $attempts/$maxAttempts)."
+                    ).apply()
                     // If the clickable container is disabled, wait for BDV to enable it.
                     // If no clickable container exists, the visible text itself must be enabled.
                     if ((clickableAncestorFound && !clickableAncestorEnabled) ||
                         (!clickableAncestorFound && !labelNode.isEnabled)) {
-                        val status = "Compra deshabilitada por BDV. Reintentando comprobación cada 1 s."
-                        if (prefs.getString("last_service_status", "") != status) {
-                            prefs.edit().putString("last_service_status", status).apply()
-                        }
-                        mainHandler.postDelayed({ inspect() }, 1000L)
+                        prefs.edit().putString(
+                            "last_service_status",
+                            "Compra deshabilitada por BDV; reintento $attempts/$maxAttempts en 0,5 s."
+                        ).apply()
+                        retryOrRestart(root)
                         return
                     }
 
@@ -1087,27 +1133,34 @@ class BdvAccessibilityService : AccessibilityService() {
                             lastActionScreenSignature = "Compra"
                             lastNavigationClickAt = System.currentTimeMillis()
                             compraEnableWatchActive = false
-                            prefs.edit().putString("last_service_status", "Toque directo ejecutado sobre el rótulo visible y habilitado Compra.").apply()
+                            prefs.edit().putString("last_service_status", "Compra: ACTION_CLICK=false; clic por coordenadas completado.").apply()
                         }
                         override fun onCancelled(gestureDescription: GestureDescription?) {
-                            prefs.edit().putString("last_service_status", "Android canceló el toque directo sobre Compra; reintentando.").apply()
+                            prefs.edit().putString("last_service_status", "Compra: ACTION_CLICK=false; gesto por coordenadas cancelado.").apply()
+                            retryOrRestart(root)
                         }
                     }, mainHandler)
+                    prefs.edit().putString(
+                        "last_service_status",
+                        "Compra: ACTION_CLICK=false; dispatchGesture aceptado=$accepted."
+                    ).apply()
                     if (accepted) return
+                    retryOrRestart(root)
+                    return
                 }
             }
 
-            if (unique.size > 1) {
+            if (expandedMenu && unique.size > 1) {
                 prefs.edit().putString("last_service_status", "BDV muestra varios rótulos Compra; no se pulsa para evitar una opción equivocada.").apply()
                 compraEnableWatchActive = false
                 return
             }
-            // Revisar cada segundo hasta que BDV vuelva a mostrar Compra activa.
-            val status = "Esperando que BDV vuelva a mostrar/habilitar Compra."
-            if (prefs.getString("last_service_status", "") != status) {
-                prefs.edit().putString("last_service_status", status).apply()
-            }
-            mainHandler.postDelayed({ inspect() }, 1000L)
+            // El menú aún no está completamente desplegado: reexaminar pronto.
+            prefs.edit().putString(
+                "last_service_status",
+                "Esperando submenú Divisas con Compra/Venta/Retiro; revisión en 0,5 s."
+            ).apply()
+            retryOrRestart(root)
         }
         mainHandler.post { inspect() }
     }
@@ -1456,7 +1509,8 @@ class BdvAccessibilityService : AccessibilityService() {
                                             label == "compra" || label == "compra de divisas"
                                         }.filter { line ->
                                             val box = line.boundingBox
-                                            box != null && box.centerY() >= (bitmap.height * 0.72f).toInt()
+                                            box != null && box.centerY() >= (bitmap.height * 0.48f).toInt() &&
+                                box.centerY() <= (bitmap.height * 0.88f).toInt()
                                         }
                                         val divisasY = divisas.firstOrNull()?.boundingBox?.centerY()
                                         val compraY = compra.firstOrNull()?.boundingBox?.centerY()
@@ -1578,7 +1632,8 @@ class BdvAccessibilityService : AccessibilityService() {
         // never any other button or form control. Keep a hard cooldown between gestures.
         if (target != "Divisas" && target != "Compra") return
         val now = System.currentTimeMillis()
-        if (now - lastOcrTapAt < 2200L) return
+        val tapCooldown = if (target == "Compra") 500L else 1200L
+        if (now - lastOcrTapAt < tapCooldown) return
         val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 lastOcrTapTarget = target
