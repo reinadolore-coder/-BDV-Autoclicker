@@ -485,21 +485,41 @@ class BdvAccessibilityService : AccessibilityService() {
                 currencyPattern.containsMatchIn(it) && Regex("""[0-9][0-9.,]*""").containsMatchIn(it)
             }
         }
-        val vesBalance = visibleBalances.firstOrNull {
+        val vesBalanceRaw = visibleBalances.firstOrNull {
             it.contains("Bs", ignoreCase = true) || it.contains("bolívar", ignoreCase = true) ||
                 it.contains("bolivar", ignoreCase = true)
         } ?: nearbyAccountBalance("Saldo Cuenta Corriente", Regex("""(?i)Bs\.?|bol[ií]vares?"""))
-        val usdBalance = visibleBalances.firstOrNull {
+        val usdBalanceRaw = visibleBalances.firstOrNull {
             it.contains("$") || it.contains("USD", ignoreCase = true) ||
                 it.contains("dólar", ignoreCase = true) || it.contains("dolar", ignoreCase = true)
         } ?: nearbyAccountBalance("Saldo Cuenta USD", Regex("""(?i)\$|USD|d[oó]lares?"""))
-        // Los saldos pertenecen exclusivamente a la pantalla de cuenta que
-        // está abierta AHORA. Nunca completar una lectura parcial con el saldo
-        // guardado de otra cuenta o de una sesión anterior.
-        val currentAccountScreen = normalizedLabels.any {
-            it.equals("Saldo Cuenta Corriente", true) ||
-                it.equals("Saldo Cuenta USD", true)
+        // No exigir igualdad exacta: BDV a veces entrega el encabezado y el
+        // importe unidos en un mismo nodo accesible (o con texto adicional).
+        val hasVesAccountHeading = normalizedLabels.any {
+            it.contains("Saldo Cuenta Corriente", true)
         }
+        val hasUsdAccountHeading = normalizedLabels.any {
+            it.contains("Saldo Cuenta USD", true)
+        }
+        val purchaseFormVisible = normalizedLabels.any { label ->
+            label.equals("Cuenta a debitar", true) || label.equals("Cuenta destino", true) ||
+                label.equals("Destino de los fondos", true) || label.equals("Monto", true) ||
+                label.startsWith("Monto máximo", true)
+        }
+        // Una pantalla de cuenta también puede exponer solo "Saldo disponible"
+        // sin repetir el encabezado de la cuenta. Nunca aceptar esa evidencia
+        // dentro del formulario de compra.
+        val currentAccountScreen = !purchaseFormVisible && (
+            hasVesAccountHeading || hasUsdAccountHeading ||
+                (visibleBalances.isNotEmpty() && (vesBalanceRaw != null || usdBalanceRaw != null))
+        )
+        fun cleanBalanceLabel(raw: String?): String? {
+            if (raw.isNullOrBlank()) return null
+            return raw.replace(Regex("(?i)^\\s*Saldo\\s+Cuenta\\s+(Corriente|USD)\\s*:?\\s*"), "").trim()
+                .takeIf { it.isNotBlank() }
+        }
+        val vesBalance = cleanBalanceLabel(vesBalanceRaw)
+        val usdBalance = cleanBalanceLabel(usdBalanceRaw)
         if (!joined.contains("mecanismo cerrado") && !restartPending) {
             val edit = prefs.edit()
             if (currentAccountScreen && (vesBalance != null || usdBalance != null)) {
@@ -529,8 +549,18 @@ class BdvAccessibilityService : AccessibilityService() {
         }
         // Detectar regreso desde Compra al menú raíz. El estado anterior no
         // puede bloquear una nueva secuencia Divisas -> Compra.
+        val expandedDivisasMenuNow = labels.any { it.trim().equals("Venta", true) } &&
+            labels.any { it.trim().equals("Retiro", true) }
+        val purchaseFormAlreadyVisible = labels.any {
+            val value = it.trim().trimEnd(':')
+            value.equals("Cuenta a debitar", true) || value.equals("Cuenta destino", true) ||
+                value.equals("Destino de los fondos", true) || value.equals("Monto", true) ||
+                value.startsWith("Monto máximo", true)
+        }
+        // El rótulo Compra puede permanecer en la barra inferior aunque el
+        // submenú esté cerrado. Usar Venta+Retiro para saber si sigue desplegado.
         val returnedToDivisasMenu = lastClickedTarget.equals("Compra", true) &&
-            hasDivisasAccessibilityLabel && !hasCompraAccessibilityLabel
+            hasDivisasAccessibilityLabel && !expandedDivisasMenuNow && !purchaseFormAlreadyVisible
         if (returnedToDivisasMenu) {
             lastClickedTarget = ""
             lastOcrTapTarget = ""
