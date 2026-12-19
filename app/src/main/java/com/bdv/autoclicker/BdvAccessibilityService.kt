@@ -493,19 +493,29 @@ class BdvAccessibilityService : AccessibilityService() {
             it.contains("$") || it.contains("USD", ignoreCase = true) ||
                 it.contains("dólar", ignoreCase = true) || it.contains("dolar", ignoreCase = true)
         } ?: nearbyAccountBalance("Saldo Cuenta USD", Regex("""(?i)\$|USD|d[oó]lares?"""))
-        // Do not repopulate balances from the stale screen/dialog after
-        // "Mecanismo cerrado". Wait until the reset navigation reaches a fresh
-        // BDV screen and a new accessibility event arrives.
-        if ((vesBalance != null || usdBalance != null) &&
-            !joined.contains("mecanismo cerrado") && !restartPending) {
+        // Los saldos pertenecen exclusivamente a la pantalla de cuenta que
+        // está abierta AHORA. Nunca completar una lectura parcial con el saldo
+        // guardado de otra cuenta o de una sesión anterior.
+        val currentAccountScreen = normalizedLabels.any {
+            it.equals("Saldo Cuenta Corriente", true) ||
+                it.equals("Saldo Cuenta USD", true) ||
+                it.equals("Saldo disponible", true) ||
+                it.startsWith("Saldo disponible ", true)
+        }
+        if (!joined.contains("mecanismo cerrado") && !restartPending) {
             val edit = prefs.edit()
-            if (vesBalance != null) edit.putString("visible_balance_ves", vesBalance)
-            if (usdBalance != null) edit.putString("visible_balance_usd", usdBalance)
-            edit.putLong("visible_balance_updated_at", System.currentTimeMillis())
-            val currentVes = vesBalance ?: prefs.getString("visible_balance_ves", null)
-            val currentUsd = usdBalance ?: prefs.getString("visible_balance_usd", null)
-            if (!currentVes.isNullOrBlank() && !currentUsd.isNullOrBlank()) {
+            if (currentAccountScreen && (vesBalance != null || usdBalance != null)) {
+                if (vesBalance != null) edit.putString("visible_balance_ves", vesBalance)
+                else edit.remove("visible_balance_ves")
+                if (usdBalance != null) edit.putString("visible_balance_usd", usdBalance)
+                else edit.remove("visible_balance_usd")
+                edit.putLong("visible_balance_updated_at", System.currentTimeMillis())
                 edit.putBoolean("bdv_logged_in", true)
+            } else if (!currentAccountScreen) {
+                edit.remove("visible_balance_ves")
+                    .remove("visible_balance_usd")
+                    .remove("visible_balance_updated_at")
+                    .putBoolean("bdv_logged_in", false)
             }
             edit.apply()
         }
@@ -848,12 +858,13 @@ class BdvAccessibilityService : AccessibilityService() {
                         if (restartPending && actionTarget == "Divisas") {
                             restartPending = false
                         }
-                    } else if (actionTarget.equals("Divisas", ignoreCase = true) &&
-                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        // OCR is only a fallback for the first menu entry.
-                        // Once Divisas is open, keep checking Compra through Accessibility
-                        // instead of waiting for a slow screenshot/OCR cycle.
-                        requestOcrNavigation(packageName)
+                    } else if (actionTarget.equals("Divisas", ignoreCase = true)) {
+                        // First use the exact visible label's real bounds. This
+                        // handles BDV's custom menu when ACTION_CLICK is absent.
+                        val tapped = tapUniqueVisibleDivisas(root)
+                        if (!tapped && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            requestOcrNavigation(packageName)
+                        }
                     }
                 }
             }
@@ -1743,6 +1754,70 @@ class BdvAccessibilityService : AccessibilityService() {
      * Clicks a single exact navigation label, if it resolves to one unique
      * clickable node (or clickable ancestor). Ambiguous matches are ignored.
      */
+    /**
+     * BDV a veces dibuja Divisas como texto visible sin nodo clicable.
+     * En ese caso pulsa solo el centro de una coincidencia visible y única;
+     * nunca usa coordenadas estimadas ni toca Compra por este camino.
+     */
+    private fun tapUniqueVisibleDivisas(root: AccessibilityNodeInfo): Boolean {
+        val matches = mutableListOf<AccessibilityNodeInfo>()
+        fun find(node: AccessibilityNodeInfo?) {
+            if (node == null) return
+            val text = node.text?.toString()?.trim()?.trimEnd(':').orEmpty()
+            val desc = node.contentDescription?.toString()?.trim()?.trimEnd(':').orEmpty()
+            if ((text.equals("Divisas", true) || desc.equals("Divisas", true)) &&
+                node.isVisibleToUser) {
+                var parent: AccessibilityNodeInfo? = node
+                var depth = 0
+                var blocked = false
+                while (parent != null && depth < 7) {
+                    if (parent.isClickable) {
+                        if (!parent.isEnabled) blocked = true
+                        break
+                    }
+                    parent = parent.parent
+                    depth++
+                }
+                if (!blocked && (parent == null || parent.isEnabled) && node.isEnabled) {
+                    matches.add(node)
+                }
+            }
+            for (i in 0 until node.childCount) find(node.getChild(i))
+        }
+        find(root)
+        val unique = matches.distinctBy {
+            val rect = android.graphics.Rect()
+            it.getBoundsInScreen(rect)
+            rect.flattenToString()
+        }
+        if (unique.size != 1) return false
+        val bounds = android.graphics.Rect()
+        unique.single().getBoundsInScreen(bounds)
+        if (bounds.isEmpty || bounds.width() < 3 || bounds.height() < 3) return false
+        val path = Path().apply { moveTo(bounds.exactCenterX(), bounds.exactCenterY()) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 70))
+            .build()
+        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                lastClickedTarget = "Divisas"
+                lastActionKey = ""
+                lastActionScreenSignature = ""
+                lastNavigationClickAt = System.currentTimeMillis()
+                getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                    .putString("last_service_status", "Divisas pulsado por su rótulo visible; vigilando el submenú Compra.")
+                    .apply()
+                startCompraEnableWatch(packageName)
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                    .putString("last_service_status", "El gesto sobre Divisas fue cancelado; se reintentará al siguiente evento.")
+                    .apply()
+            }
+        }, mainHandler)
+        return accepted
+    }
+
     private fun clickUniqueExactLabel(root: AccessibilityNodeInfo, target: String): Boolean {
         // Resolve text/description matches to their nearest enabled clickable
         // ancestor. Duplicate label nodes that map to the same control count once.
