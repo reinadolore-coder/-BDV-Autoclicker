@@ -771,13 +771,17 @@ class BdvAccessibilityService : AccessibilityService() {
                 val labelNode = unique.first()
                 val bounds = android.graphics.Rect()
                 labelNode.getBoundsInScreen(bounds)
-                if (labelNode.isEnabled && !bounds.isEmpty &&
-                    bounds.width() > 2 && bounds.height() > 2) {
+                if (!bounds.isEmpty && bounds.width() > 2 && bounds.height() > 2) {
                     var candidate: AccessibilityNodeInfo? = labelNode
                     var depth = 0
+                    var clickableAncestorFound = false
+                    var clickableAncestorEnabled = false
                     while (candidate != null && depth < 7) {
-                        if (candidate.isClickable && candidate.isEnabled && candidate.isVisibleToUser) {
-                            if (candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                        if (candidate.isClickable && candidate.isVisibleToUser) {
+                            clickableAncestorFound = true
+                            clickableAncestorEnabled = candidate.isEnabled
+                            if (candidate.isEnabled &&
+                                candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                                 lastClickedTarget = "Compra"
                                 lastActionKey = "$expectedPackage:${root.windowId}:Compra"
                                 lastActionScreenSignature = "Compra"
@@ -788,13 +792,20 @@ class BdvAccessibilityService : AccessibilityService() {
                             }
                             break
                         }
-                        if (candidate.isClickable && !candidate.isEnabled) break
                         candidate = candidate.parent
                         depth++
                     }
 
-                    // El texto puede estar habilitado aunque el contenedor no exponga
-                    // ACTION_CLICK. Tocar solo el centro del rótulo exacto y único.
+                    // If the clickable container is disabled, wait for BDV to enable it.
+                    // If no clickable container exists, the visible text itself must be enabled.
+                    if ((clickableAncestorFound && !clickableAncestorEnabled) ||
+                        (!clickableAncestorFound && !labelNode.isEnabled)) {
+                        mainHandler.postDelayed({ inspect() }, 100L)
+                        return
+                    }
+
+                    // Tap only the exact, unique visible Compra label when its actual
+                    // control is enabled, even if BDV marks the text child disabled.
                     val path = Path().apply { moveTo(bounds.exactCenterX(), bounds.exactCenterY()) }
                     val gesture = GestureDescription.Builder()
                         .addStroke(GestureDescription.StrokeDescription(path, 0, 70))
@@ -1323,22 +1334,33 @@ class BdvAccessibilityService : AccessibilityService() {
                 descriptionLabel.equals(target, ignoreCase = true)) {
                 // A disabled matching node is authoritative: do not climb to an
                 // enabled-looking parent and accidentally bypass BDV's grey state.
-                if (!node.isEnabled || !node.isVisibleToUser) return
+                if (!node.isVisibleToUser) return
                 var candidate: AccessibilityNodeInfo? = node
                 var depth = 0
+                var nearestClickableFound = false
                 while (candidate != null && depth < 7) {
                     if (candidate.isClickable && candidate.isVisibleToUser) {
+                        nearestClickableFound = true
                         if (candidate.isEnabled) {
                             val rect = android.graphics.Rect()
                             candidate.getBoundsInScreen(rect)
                             val key = "${candidate.viewIdResourceName.orEmpty()}|${candidate.className}|${rect.flattenToString()}"
                             candidates.putIfAbsent(key, candidate)
                         }
-                        // Stop at the nearest clickable control, enabled or not.
+                        // Never bypass a genuinely disabled clickable control.
                         break
                     }
                     candidate = candidate.parent
                     depth++
+                }
+                // Some BDV layouts mark the text child disabled while its
+                // clickable row/container is enabled. Only use the text node
+                // itself when no clickable ancestor exists and it is enabled.
+                if (!nearestClickableFound && node.isEnabled) {
+                    val rect = android.graphics.Rect()
+                    node.getBoundsInScreen(rect)
+                    val key = "${node.viewIdResourceName.orEmpty()}|${node.className}|${rect.flattenToString()}"
+                    if (node.isClickable) candidates.putIfAbsent(key, node)
                 }
             }
             for (i in 0 until node.childCount) find(node.getChild(i))
