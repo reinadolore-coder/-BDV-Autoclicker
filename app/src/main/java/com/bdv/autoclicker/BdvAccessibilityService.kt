@@ -1768,15 +1768,17 @@ class BdvAccessibilityService : AccessibilityService() {
                 var parent: AccessibilityNodeInfo? = node
                 var depth = 0
                 var blocked = false
+                var clickableAncestorFound = false
                 while (parent != null && depth < 7) {
                     if (parent.isClickable) {
+                        clickableAncestorFound = true
                         if (!parent.isEnabled) blocked = true
                         break
                     }
                     parent = parent.parent
                     depth++
                 }
-                if (!blocked && (parent == null || parent.isEnabled) && node.isEnabled) {
+                if (!blocked && (clickableAncestorFound || node.isEnabled)) {
                     matches.add(node)
                 }
             }
