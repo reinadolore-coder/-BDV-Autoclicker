@@ -105,7 +105,7 @@ class MainActivity : Activity() {
 
         content.addView(space(5))
         val amountCard = card()
-        amountCard.addView(sectionTitle("MONTO AUTOMÁTICO BDV", "Elige un objetivo. La prueba inicial será de hasta 300 USD o 150 USD según el saldo; después se usa el límite real que informe BDV."))
+        amountCard.addView(sectionTitle("MONTO AUTOMÁTICO BDV", "El bot calcula lo que puedes comprar según tu saldo disponible y el límite vigente que informe BDV."))
         amount = EditText(this).apply {
             hint = "El bot determina el monto según el máximo de BDV"
             inputType = 8194
@@ -227,7 +227,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(3), 0, dp(4))
         }
         totalCard.addView(result)
-        totalCard.addView(text("Incluye 0,5 % adicional. El importe final lo determina BDV.", 10f, muted, false))
+        totalCard.addView(text("Estimación sin reservar comisión. BDV determina si aplica cargos y el importe final.", 10f, muted, false))
         content.addView(totalCard, fullWidth())
         content.addView(space(5))
         val quickActions = LinearLayout(this).apply {
@@ -346,16 +346,7 @@ class MainActivity : Activity() {
         super.onResume()
         if (::limitStatus.isInitialized) {
             readDetectedLimit()
-            if (::balancesStatus.isInitialized) {
-                val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
-                val ves = prefs.getString("visible_balance_ves", null)
-                val usd = prefs.getString("visible_balance_usd", null)
-                balancesStatus.text = if (ves != null || usd != null) {
-                    listOfNotNull(ves, usd).joinToString("   ·   ")
-                } else {
-                    "Saldos BDV: esperando los saldos disponibles de ambas cuentas…"
-                }
-            }
+            if (::balancesStatus.isInitialized) refreshBalanceSummary()
             if (::result.isInitialized && ::amount.isInitialized && ::bcvRate.isInitialized) calculateTotal()
             if (::automationStatus.isInitialized) {
                 val status = getSharedPreferences("bdv_state", MODE_PRIVATE)
@@ -433,6 +424,48 @@ class MainActivity : Activity() {
             "Límite BDV pendiente: abre la pantalla de compra para detectar el monto máximo visible."
         }
     }
+    
+    private fun refreshBalanceSummary() {
+        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        val vesLabel = prefs.getString("visible_balance_ves", null)
+        val usdLabel = prefs.getString("visible_balance_usd", null)
+        val rate = parseAmount(bcvRate.text.toString())
+        if (vesLabel.isNullOrBlank()) {
+            balancesStatus.text = "Saldo BDV pendiente de consultar. Abre BDV para leer el saldo real."
+            return
+        }
+        val raw = Regex("""([0-9][0-9.,]*)""").find(vesLabel)?.groupValues?.get(1)
+        val balance = raw?.let { parseAmount(it) }
+        if (balance == null || balance < 0) {
+            balancesStatus.text = "Saldo BDV leído: $vesLabel. No se pudo interpretar el importe."
+            return
+        }
+        val usdCapacity = if (rate != null && rate > 0) balance / rate else null
+        val bankLimit = prefs.getString("limit_usd", null)?.toDoubleOrNull()
+            ?.takeIf { it.isFinite() && it > 0 }
+        val configured = parseAmount(amount.text.toString())?.takeIf { it > 0 }
+        val capacity = usdCapacity?.let { minOf(it, bankLimit ?: it, configured ?: it) }
+        val actualUsd = usdLabel?.let { "Saldo cuenta USD: $it." } ?: ""
+        val updatedAt = prefs.getLong("visible_balance_updated_at", 0L)
+        val freshness = if (updatedAt > 0L) {
+            "Lectura: " + java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
+                .format(java.util.Date(updatedAt)) + "."
+        } else "Lectura sin fecha registrada."
+        balancesStatus.text = buildString {
+            append("Saldo en bolívares: $vesLabel. ")
+            if (actualUsd.isNotBlank()) append(actualUsd).append(" ")
+            if (usdCapacity != null) {
+                append("Equivalente aproximado: ${fmt.format(usdCapacity)} USD. ")
+                append("Puedes comprar: ${fmt.format(capacity ?: 0.0)} USD")
+                if (bankLimit != null && bankLimit < usdCapacity) append(" (limitado por el máximo BDV)")
+                if (configured != null && configured < (bankLimit ?: usdCapacity)) append(" (limitado por tu objetivo)")
+                append(".")
+            } else {
+                append("Falta una tasa BCV válida de hoy para calcular tu capacidad en USD.")
+            }
+            append(" ").append(freshness)
+        }
+    }
 
     private fun parseAmount(input: String): Double? {
         var value = input.trim().replace(" ", "").replace("$", "")
@@ -504,12 +537,14 @@ class MainActivity : Activity() {
                     rateStatus.text = "✓ Tasa verificada para hoy · $date · BCV Today"
                     rateStatus.setTextColor(green)
                     calculateTotal()
+                    if (::balancesStatus.isInitialized) refreshBalanceSummary()
                 } else {
                     bcvRate.setText("")
                     rateVerifiedToday = false
                     rateStatus.text = "Tasa no válida para hoy: $error"
                     rateStatus.setTextColor(Color.rgb(183, 75, 52))
                     result.text = "No calculamos con una tasa de otro día. Intenta actualizar más tarde."
+                    if (::balancesStatus.isInitialized) refreshBalanceSummary()
                 }
             }
         }.start()
@@ -528,7 +563,7 @@ class MainActivity : Activity() {
         } else {
             "\nMonto considerado: ${fmt.format(effective)} USD."
         }
-        result.text = "Bs. ${fmt.format(effective * rate * 1.005)}\nTotal estimado con 0,5 % adicional.$warning"
+        result.text = "Bs. ${fmt.format(effective * rate)}\nTotal base estimado, sin añadir comisión.$warning"
     }
 
     private fun isObserverEnabled(): Boolean {
