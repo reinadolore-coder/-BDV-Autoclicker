@@ -69,6 +69,7 @@ class BdvAccessibilityService : AccessibilityService() {
     private var lastNavigationClickAt = 0L
     private var lastSessionToken = 0L
     private var lastCompraGestureAt = 0L
+    private var lastDivisasGestureAt = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainExecutor = Executor { command -> mainHandler.post(command) }
     private val textRecognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
@@ -1499,14 +1500,7 @@ class BdvAccessibilityService : AccessibilityService() {
         } else {
             null
         } ?: return
-        if (clickUniqueExactLabel(root, target)) {
-            lastClickedTarget = target
-            lastNavigationClickAt = System.currentTimeMillis()
-            prefs.edit().putString(
-                "last_service_status",
-                "OCR no disponible: se ejecutó clic accesible único sobre $target. Esperando cambio de pantalla."
-            ).apply()
-        }
+        tapUniqueVisibleDivisas(root)
     }
 
     private fun requestOcrNavigation(expectedPackage: String, allowNavigationTaps: Boolean = true) {
@@ -1799,6 +1793,47 @@ class BdvAccessibilityService : AccessibilityService() {
         // differ, which can hit an adjacent bottom-navigation item (e.g. Tarjeta).
         if (target != "Divisas" && target != "Compra") return
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        // Divisas dibujado fuera del árbol accesible: tocar el texto que el OCR
+        // vio, solo si está en la barra inferior (12 % final de la pantalla).
+        if (target == "Divisas" && bounds != null && bitmapWidth > 0 && bitmapHeight > 0 &&
+            bounds.centerY() >= (bitmapHeight * 0.88f).toInt() &&
+            !lastClickedTarget.equals("Divisas", true)) {
+            val display = Point()
+            @Suppress("DEPRECATION")
+            (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealSize(display)
+            val now = System.currentTimeMillis()
+            if (display.x > 0 && display.y > 0 && now - lastDivisasGestureAt >= 1500L) {
+                lastDivisasGestureAt = now
+                val x = bounds.exactCenterX() * display.x / bitmapWidth
+                val y = bounds.exactCenterY() * display.y / bitmapHeight
+                val path = Path().apply { moveTo(x, y) }
+                val gesture = GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
+                    .build()
+                if (dispatchGesture(gesture, null, null)) {
+                    lastClickedTarget = "Divisas"
+                    lastNavigationClickAt = now
+                    prefs.edit().putString("last_service_status", "Toque real enviado sobre Divisas (por lectura de pantalla).").apply()
+                    startCompraEnableWatch(expectedPackage)
+                    mainHandler.postDelayed({
+                        val r = rootInActiveWindow
+                        val txt = mutableListOf<String>()
+                        fun c(n: AccessibilityNodeInfo?) {
+                            if (n == null || txt.size > 200) return
+                            n.text?.toString()?.trim()?.lowercase()?.let { if (it.isNotBlank()) txt.add(it) }
+                            for (i in 0 until n.childCount) c(n.getChild(i))
+                        }
+                        c(r)
+                        if (lastClickedTarget.equals("Divisas", true) &&
+                            !(txt.contains("venta") && txt.contains("retiro"))) {
+                            lastClickedTarget = ""
+                            compraEnableWatchActive = false
+                        }
+                    }, 2500L)
+                    return
+                }
+            }
+        }
         // El OCR reconoce el texto, pero nunca toca por coordenadas. Mantener START
         // activo y esperar/reintentar el clic semántico cuando Android exponga el control.
         prefs.edit()
@@ -1867,17 +1902,90 @@ class BdvAccessibilityService : AccessibilityService() {
      * nunca usa coordenadas estimadas ni toca Compra por este camino.
      */
     private fun tapUniqueVisibleDivisas(root: AccessibilityNodeInfo): Boolean {
-        // Never dispatch a coordinate gesture for this navigation item. The
-        // screenshot/overlay coordinate systems can differ across devices and
-        // a shifted tap may activate an adjacent item such as Tarjeta.
-        // Require one exact, semantic Accessibility click; otherwise fail safe.
-        val clicked = clickUniqueExactLabel(root, "Divisas")
-        if (clicked) {
-            lastClickedTarget = "Divisas"
-            lastNavigationClickAt = System.currentTimeMillis()
-            startCompraEnableWatch(packageName)
+        // BDV ignora ACTION_CLICK en la barra inferior (igual que en Compra).
+        // Se envía un toque real en el centro del rótulo "Divisas" de la barra
+        // de navegación inferior. Las coordenadas del nodo son de pantalla, las
+        // mismas que usa dispatchGesture. Solo se acepta un único "Divisas"
+        // ubicado en el 12 % inferior de la pantalla (la barra de pestañas),
+        // nunca el encabezado de la hoja Divisas ni textos del historial.
+        val display = Point()
+        @Suppress("DEPRECATION")
+        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealSize(display)
+        if (display.y <= 0) return false
+        val matches = mutableListOf<android.graphics.Rect>()
+        fun find(node: AccessibilityNodeInfo?) {
+            if (node == null) return
+            if (!node.isEditable && node.isVisibleToUser) {
+                val text = node.text?.toString()?.trim().orEmpty()
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                if (text.equals("Divisas", true) || desc.equals("Divisas", true)) {
+                    val r = android.graphics.Rect()
+                    node.getBoundsInScreen(r)
+                    if (!r.isEmpty && r.width() > 2 && r.height() > 2 &&
+                        r.centerY() >= (display.y * 0.88f).toInt()) {
+                        matches.add(r)
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) find(node.getChild(i))
         }
-        return clicked
+        find(root)
+        val unique = matches.distinctBy { it.flattenToString() }
+        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        if (unique.size != 1) {
+            prefs.edit().putString(
+                "last_service_status",
+                if (unique.isEmpty()) "No encuentro la pestaña Divisas en la barra inferior de BDV."
+                else "Hay varias pestañas Divisas visibles; no se toca para evitar un error."
+            ).apply()
+            return false
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastDivisasGestureAt < 1500L) return false
+        lastDivisasGestureAt = now
+        val bounds = unique.first()
+        val path = Path().apply { moveTo(bounds.exactCenterX(), bounds.exactCenterY()) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
+            .build()
+        val sent = dispatchGesture(gesture, null, null)
+        prefs.edit().putString(
+            "last_service_status",
+            if (sent) "Toque real enviado sobre la pestaña Divisas." else "Android rechazó el toque sobre Divisas."
+        ).apply()
+        if (!sent) return false
+        lastClickedTarget = "Divisas"
+        lastNavigationClickAt = now
+        startCompraEnableWatch(packageName)
+        // Si en 2,5 s no apareció el submenú (Compra/Venta/Retiro), BDV no
+        // recibió el toque: liberar el bloqueo para que se vuelva a intentar.
+        val expected = packageName
+        mainHandler.postDelayed({
+            if (!prefs.getBoolean("automation_active", false)) return@postDelayed
+            if (!lastClickedTarget.equals("Divisas", true)) return@postDelayed
+            val current = rootInActiveWindow ?: return@postDelayed
+            val seen = mutableListOf<String>()
+            fun collect(n: AccessibilityNodeInfo?) {
+                if (n == null || seen.size > 200) return
+                n.text?.toString()?.trim()?.lowercase()?.let { if (it.isNotBlank()) seen.add(it) }
+                n.contentDescription?.toString()?.trim()?.lowercase()?.let { if (it.isNotBlank()) seen.add(it) }
+                for (i in 0 until n.childCount) collect(n.getChild(i))
+            }
+            collect(current)
+            val submenuOpen = seen.contains("venta") && seen.contains("retiro")
+            val formOpen = seen.any { it.trimEnd(':') == "monto" || it.trimEnd(':') == "cuenta a debitar" }
+            if (!submenuOpen && !formOpen) {
+                lastClickedTarget = ""
+                lastActionKey = ""
+                lastActionScreenSignature = ""
+                compraEnableWatchActive = false
+                prefs.edit().putString("last_service_status", "BDV no abrió Divisas; reintentando el toque.").apply()
+                val ev = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+                ev.packageName = current.packageName ?: expected
+                try { onAccessibilityEvent(ev) } finally { ev.recycle() }
+            }
+        }, 2500L)
+        return true
     }
 
     private fun clickUniqueExactLabel(root: AccessibilityNodeInfo, target: String): Boolean {
