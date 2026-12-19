@@ -296,6 +296,7 @@ class BdvAccessibilityService : AccessibilityService() {
             val edit = prefs.edit()
             if (vesBalance != null) edit.putString("visible_balance_ves", vesBalance)
             if (usdBalance != null) edit.putString("visible_balance_usd", usdBalance)
+            edit.putLong("visible_balance_updated_at", System.currentTimeMillis())
             edit.apply()
         }
 
