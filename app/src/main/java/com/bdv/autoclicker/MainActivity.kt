@@ -222,6 +222,8 @@ class MainActivity : Activity() {
             })
             return field
         }
+        formChoiceCard.addView(configuredChoice("funds_origin", "Origen de los fondos (texto exacto)"), fullWidth())
+        formChoiceCard.addView(space(3))
         formChoiceCard.addView(configuredChoice("funds_destination", "Destino de los fondos (texto exacto)"), fullWidth())
         formChoiceCard.addView(space(3))
         formChoiceCard.addView(configuredChoice("economic_activity", "Actividad económica (texto exacto)"), fullWidth())
