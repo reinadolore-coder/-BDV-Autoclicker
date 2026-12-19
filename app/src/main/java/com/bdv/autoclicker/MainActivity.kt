@@ -505,10 +505,6 @@ class MainActivity : Activity() {
         getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
             .remove("limit_text")
             .remove("limit_usd")
-            .remove("visible_balance_ves")
-            .remove("visible_balance_usd")
-            .remove("visible_balance_updated_at")
-            .putBoolean("bdv_logged_in", false)
             .remove("origin_account_match")
             .remove("destination_account_match")
             .putLong("session_token", getSharedPreferences("bdv_state", MODE_PRIVATE).getLong("session_token", 0L) + 1L)
@@ -569,7 +565,7 @@ class MainActivity : Activity() {
         val loggedIn = prefs.getBoolean("bdv_logged_in", false)
         val vesLabel = prefs.getString("visible_balance_ves", null)
         val usdLabel = prefs.getString("visible_balance_usd", null)
-        if (!loggedIn) {
+        if (!loggedIn && vesLabel.isNullOrBlank() && usdLabel.isNullOrBlank()) {
             // No mostrar datos residuales de una cuenta cerrada o no abierta.
             balancesStatus.text =
                 "No hay una cuenta BDV abierta en esta sesión.\nDisponibilidad para comprar: 0,00 USD"

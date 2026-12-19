@@ -39,6 +39,13 @@ import java.util.Locale
  * clicks final purchase/approval controls.
  */
 class BdvAccessibilityService : AccessibilityService() {
+    companion object {
+        /** false = solo el latido continuo navega Divisas → Compra. */
+        private const val LEGACY_NAVIGATION = false
+    }
+    private var heartbeatCycles = 0
+    private var lastNoticeTapAt = 0L
+    private var lastHeartbeatOcrAt = 0L
     private var lastNotice = ""
     private var lastFilledFieldKey = ""
     private var lastActionKey = ""
@@ -100,7 +107,7 @@ class BdvAccessibilityService : AccessibilityService() {
             setOnClickListener {
                 val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
                 val activate = !prefs.getBoolean("automation_active", false)
-                if (activate) resetNavigationCycle()
+                if (activate) { resetNavigationCycle(); heartbeatCycles = 0 }
                 prefs.edit()
                     .putBoolean("automation_active", activate)
                     .putString(
@@ -548,19 +555,13 @@ class BdvAccessibilityService : AccessibilityService() {
         val vesBalance = cleanBalanceLabel(vesBalanceRaw)
         val usdBalance = cleanBalanceLabel(usdBalanceRaw)
         if (!joined.contains("mecanismo cerrado") && !restartPending) {
-            val edit = prefs.edit()
+            // Guardar el último saldo leído y NO borrarlo al cambiar de pantalla
+            // (antes se borraba al abrir Divisas y la app mostraba "sin saldo").
+            val edit = prefs.edit().putBoolean("bdv_logged_in", true)
             if (currentAccountScreen && (vesBalance != null || usdBalance != null)) {
                 if (vesBalance != null) edit.putString("visible_balance_ves", vesBalance)
-                else edit.remove("visible_balance_ves")
                 if (usdBalance != null) edit.putString("visible_balance_usd", usdBalance)
-                else edit.remove("visible_balance_usd")
                 edit.putLong("visible_balance_updated_at", System.currentTimeMillis())
-                edit.putBoolean("bdv_logged_in", true)
-            } else if (!currentAccountScreen) {
-                edit.remove("visible_balance_ves")
-                    .remove("visible_balance_usd")
-                    .remove("visible_balance_updated_at")
-                    .putBoolean("bdv_logged_in", false)
             }
             edit.apply()
         }
@@ -731,6 +732,13 @@ class BdvAccessibilityService : AccessibilityService() {
         // Pause immediately and require a fresh user START after the user has
         // inspected the message. Never press Aceptar or Continuar on an unknown
         // dialog, even if the underlying form is still visible.
+        val inPurchaseFlow = purchaseFormVisible || prefs.getBoolean("probe_submitted", false)
+        if (unexpectedError && !inPurchaseFlow) {
+            // Antes de llegar al formulario un error del banco no detiene el
+            // autoclic: el latido cierra el aviso y vuelve a Divisas.
+            prefs.edit().putString("last_service_status", "BDV mostró un error; cerrando aviso y reintentando Divisas.").apply()
+            return
+        }
         if (unexpectedError) {
             lastClickedTarget = ""
             continueRetryLoopActive = false
@@ -883,6 +891,7 @@ class BdvAccessibilityService : AccessibilityService() {
                 startCompraEnableWatch(packageName)
             }
             val actionTarget = when {
+                !LEGACY_NAVIGATION -> null
                 isPurchaseFormScreen -> null
                 restartPending && hasDivisas -> "Divisas"
                 restartPending -> null
@@ -1051,9 +1060,6 @@ class BdvAccessibilityService : AccessibilityService() {
         prefs.edit()
             .remove("limit_text")
             .remove("limit_usd")
-            .remove("visible_balance_ves")
-            .remove("visible_balance_usd")
-            .remove("visible_balance_updated_at")
             .remove("balance_retry_ceiling_usd")
             .remove("last_probe_amount_usd")
             .putBoolean("balance_rejection_handled", false)
@@ -1077,6 +1083,9 @@ class BdvAccessibilityService : AccessibilityService() {
      * se usa el centro de sus bounds reales mediante gesto de accesibilidad.
      */
     private fun startCompraEnableWatch(expectedPackage: String) {
+        // Desactivado: el latido (startHeartbeat) es el único que toca
+        // Divisas y Compra. Varios mecanismos tocando a la vez se estorbaban.
+        if (!LEGACY_NAVIGATION) return
         if (compraEnableWatchActive) return
         compraEnableWatchActive = true
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
@@ -1317,7 +1326,7 @@ class BdvAccessibilityService : AccessibilityService() {
                 return
             }
             try { heartbeatStep(prefs) } catch (_: Exception) { }
-            mainHandler.postDelayed({ tick() }, 700L)
+            mainHandler.postDelayed({ tick() }, 500L)
         }
         mainHandler.post { tick() }
     }
@@ -1330,19 +1339,35 @@ class BdvAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
+    /**
+     * Un paso del autoclic continuo (cada 0,5 s mientras START esté activo):
+     *  1. Si aparece el formulario de compra, deja que el resto del bot lo llene.
+     *  2. Si BDV muestra un aviso con un único "Aceptar", lo cierra con un toque real.
+     *  3. Si el submenú Divisas (Compra/Venta/Retiro) está abierto, toca Compra
+     *     (gris o blanca, da igual: cuando BDV la habilite, el toque entra).
+     *  4. Si el submenú está cerrado, vuelve a tocar Divisas en la barra inferior.
+     * Repite sin límite de ciclos. Solo PAUSAR BOT lo detiene.
+     */
     private fun heartbeatStep(prefs: android.content.SharedPreferences) {
         val power = getSystemService(POWER_SERVICE) as PowerManager
         val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
         if (!power.isInteractive || keyguard.isKeyguardLocked) return
         val expected = prefs.getString("bdv_package", "").orEmpty().ifBlank { lastBdvPackage }
         if (expected.isBlank()) return
-        val root = rootInActiveWindow ?: return
-        if (root.packageName?.toString() != expected) return
+        val active = rootInActiveWindow
+        val root = when {
+            active == null -> try {
+                windows.asSequence().mapNotNull { it.root }
+                    .firstOrNull { it.packageName?.toString() == expected }
+            } catch (_: Exception) { null }
+            active.packageName?.toString() == expected -> active
+            else -> null
+        } ?: return
 
         data class Item(val text: String, val rect: android.graphics.Rect)
         val items = mutableListOf<Item>()
         fun walk(n: AccessibilityNodeInfo?) {
-            if (n == null || items.size > 400) return
+            if (n == null || items.size > 500) return
             if (!n.isEditable && n.isVisibleToUser) {
                 val r = android.graphics.Rect()
                 n.getBoundsInScreen(r)
@@ -1360,51 +1385,167 @@ class BdvAccessibilityService : AccessibilityService() {
                 it == "destino de los fondos" || it.startsWith("monto máximo") ||
                 it.matches(Regex("""monto\s*\(usd\)"""))
         }
-        if (formVisible) return
+        if (formVisible) {
+            prefs.edit().putString("last_service_status", "Formulario de compra abierto (ciclo $heartbeatCycles). Llenando datos.").apply()
+            return
+        }
         val blocked = listOf(
-            "huella", "biométr", "biometric", "comprobante", "error inesperado",
-            "límite de tu compra diaria", "limite de tu compra diaria", "realizando operación",
-            "realizando operacion"
+            "huella", "biométr", "biometric", "número de comprobante", "numero de comprobante",
+            "límite de tu compra diaria", "limite de tu compra diaria"
         ).any { joined.contains(it) }
         if (blocked) return
+        if (lower.any { it.startsWith("realizando operaci") }) {
+            prefs.edit().putString("last_service_status", "Autoclic ciclo $heartbeatCycles: BDV procesando…").apply()
+            return
+        }
 
         val display = Point()
         @Suppress("DEPRECATION")
         (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealSize(display)
         if (display.y <= 0) return
         val now = System.currentTimeMillis()
-        val submenuOpen = lower.contains("venta") && lower.contains("retiro")
 
+        // Aviso del banco con un único botón Aceptar/OK: cerrarlo con toque real.
+        val noticeWords = listOf(
+            "más tarde", "mas tarde", "intenta luego", "intente luego", "cerrad",
+            "no disponible", "error", "horario", "disponibles"
+        )
+        val ack = items.filter {
+            val t = it.text.trim().lowercase(Locale.ROOT)
+            (t == "aceptar" || t == "ok" || t == "entendido" || t == "cerrar") && !it.rect.isEmpty
+        }.distinctBy { it.rect.flattenToString() }
+        if (ack.size == 1 && noticeWords.any { joined.contains(it) }) {
+            if (now - lastNoticeTapAt >= 1200L) {
+                lastNoticeTapAt = now
+                val r = ack.first().rect
+                sendTap(r.exactCenterX(), r.exactCenterY())
+                prefs.edit().putString("last_service_status", "Autoclic ciclo $heartbeatCycles: cerrando aviso de BDV.").apply()
+            }
+            return
+        }
+
+        val submenuOpen = lower.contains("venta") && lower.contains("retiro")
         if (submenuOpen) {
             val compra = items.filter {
                 isCompraLabel(it.text) && !it.rect.isEmpty &&
                     it.rect.centerY() >= (display.y * 0.40f).toInt() &&
-                    it.rect.centerY() <= (display.y * 0.95f).toInt()
+                    it.rect.centerY() <= (display.y * 0.97f).toInt()
             }.distinctBy { it.rect.flattenToString() }
-            if (compra.size == 1 && now - lastCompraGestureAt >= 1000L) {
+            if (compra.size == 1 && now - lastCompraGestureAt >= 800L) {
                 lastCompraGestureAt = now
                 val r = compra.first().rect
                 if (sendTap(r.exactCenterX(), r.exactCenterY())) {
-                    lastClickedTarget = "Divisas"
-                    prefs.edit().putString("last_service_status", "Autoclic: tocando Compra.").apply()
+                    prefs.edit().putString("last_service_status", "Autoclic ciclo $heartbeatCycles: tocando Compra.").apply()
                 }
+            } else if (compra.isEmpty()) {
+                heartbeatOcr(expected, prefs)
             }
             return
         }
 
         val divisas = items.filter {
-            it.text.equals("Divisas", true) && !it.rect.isEmpty &&
-                it.rect.centerY() >= (display.y * 0.88f).toInt()
+            it.text.trim().equals("Divisas", true) && !it.rect.isEmpty &&
+                it.rect.centerY() >= (display.y * 0.85f).toInt()
         }.distinctBy { it.rect.flattenToString() }
-        if (divisas.size == 1 && now - lastDivisasGestureAt >= 3000L) {
-            lastDivisasGestureAt = now
-            val r = divisas.first().rect
-            if (sendTap(r.exactCenterX(), r.exactCenterY())) {
-                lastClickedTarget = "Divisas"
-                lastActionKey = ""
-                lastActionScreenSignature = ""
-                prefs.edit().putString("last_service_status", "Autoclic: abriendo Divisas.").apply()
+        if (divisas.size == 1) {
+            if (now - lastDivisasGestureAt >= 1500L && now - lastCompraGestureAt >= 700L) {
+                lastDivisasGestureAt = now
+                val r = divisas.first().rect
+                if (sendTap(r.exactCenterX(), r.exactCenterY())) {
+                    heartbeatCycles++
+                    prefs.edit().putString("last_service_status", "Autoclic ciclo $heartbeatCycles: abriendo Divisas.").apply()
+                }
             }
+            return
+        }
+        // Android no expuso Divisas/Compra: leer la pantalla con OCR y tocar.
+        heartbeatOcr(expected, prefs)
+    }
+
+    /** Respaldo OCR del latido: toca Compra (submenú abierto) o Divisas (barra inferior). */
+    private fun heartbeatOcr(expected: String, prefs: android.content.SharedPreferences) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val now = System.currentTimeMillis()
+        if (ocrInFlight || now - lastHeartbeatOcrAt < 1500L || now - lastScreenshotRequestAt < 900L) return
+        lastHeartbeatOcrAt = now
+        lastScreenshotRequestAt = now
+        ocrInFlight = true
+        try {
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    val bitmap: Bitmap?
+                    try {
+                        val hb = screenshot.hardwareBuffer
+                        val hw = Bitmap.wrapHardwareBuffer(hb, screenshot.colorSpace)
+                        bitmap = hw?.copy(Bitmap.Config.ARGB_8888, false)
+                        hw?.recycle()
+                        hb.close()
+                    } catch (_: Exception) {
+                        ocrInFlight = false
+                        return
+                    }
+                    if (bitmap == null) { ocrInFlight = false; return }
+                    textRecognizer.process(InputImage.fromBitmap(bitmap, 0))
+                        .addOnSuccessListener(mainExecutor) { result ->
+                            try {
+                                if (prefs.getBoolean("automation_active", false) &&
+                                    rootInActiveWindow?.packageName?.toString() == expected) {
+                                    val lines = result.textBlocks.flatMap { it.lines }
+                                    fun norm(v: String) = v.trim().lowercase(Locale.ROOT)
+                                        .replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
+                                    val labels = lines.map { norm(it.text) }
+                                    val form = labels.any {
+                                        it == "monto" || it.startsWith("monto maximo") || it.startsWith("monto máximo") ||
+                                            it.startsWith("cuenta a debitar") || it.startsWith("cuenta destino")
+                                    }
+                                    val h = bitmap.height
+                                    val submenu = labels.contains("venta") && labels.contains("retiro")
+                                    val target = when {
+                                        form -> null
+                                        submenu -> lines.filter { norm(it.text) == "compra" }.singleOrNull()
+                                        else -> lines.filter {
+                                            norm(it.text) == "divisas" && it.boundingBox != null &&
+                                                it.boundingBox!!.centerY() >= (h * 0.85f).toInt()
+                                        }.singleOrNull()
+                                    }
+                                    val box = target?.boundingBox
+                                    if (box != null) {
+                                        val display = Point()
+                                        @Suppress("DEPRECATION")
+                                        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealSize(display)
+                                        val x = box.exactCenterX() * display.x / bitmap.width
+                                        val y = box.exactCenterY() * display.y / bitmap.height
+                                        val t = System.currentTimeMillis()
+                                        if (sendTap(x, y)) {
+                                            if (submenu) {
+                                                lastCompraGestureAt = t
+                                                prefs.edit().putString("last_service_status", "Autoclic ciclo $heartbeatCycles: tocando Compra (OCR).").apply()
+                                            } else {
+                                                lastDivisasGestureAt = t
+                                                heartbeatCycles++
+                                                prefs.edit().putString("last_service_status", "Autoclic ciclo $heartbeatCycles: abriendo Divisas (OCR).").apply()
+                                            }
+                                        }
+                                    }
+                                }
+                            } catch (_: Exception) {
+                            } finally {
+                                bitmap.recycle()
+                                ocrInFlight = false
+                            }
+                        }
+                        .addOnFailureListener(mainExecutor) {
+                            bitmap.recycle()
+                            ocrInFlight = false
+                        }
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    ocrInFlight = false
+                }
+            })
+        } catch (_: Exception) {
+            ocrInFlight = false
         }
     }
 
@@ -1622,7 +1763,9 @@ class BdvAccessibilityService : AccessibilityService() {
         tapUniqueVisibleDivisas(root)
     }
 
-    private fun requestOcrNavigation(expectedPackage: String, allowNavigationTaps: Boolean = true) {
+    private fun requestOcrNavigation(expectedPackage: String, allowNavigationTapsRequested: Boolean = true) {
+        // El OCR queda solo para leer saldos/límites; la navegación la hace el latido.
+        val allowNavigationTaps = LEGACY_NAVIGATION && allowNavigationTapsRequested
         val now = System.currentTimeMillis()
         // La navegación Divisas -> Compra se vigila principalmente por accesibilidad
         // cada 500 ms. OCR queda como respaldo, sin imponer una pausa fija de 2,6 s.
@@ -1726,10 +1869,11 @@ class BdvAccessibilityService : AccessibilityService() {
                                         // BDV exponga el menú y su control de cierre.
                                         return@addOnSuccessListener
                                     }
-                                    if (ocrMessage.contains("error inesperado") ||
+                                    if ((ocrPurchaseForm || prefs.getBoolean("probe_submitted", false)) &&
+                                        (ocrMessage.contains("error inesperado") ||
                                         ocrMessage.contains("error interno") ||
                                         ocrMessage.contains("ocurrio un error") ||
-                                        ocrMessage.contains("ocurrió un error")) {
+                                        ocrMessage.contains("ocurrió un error"))) {
                                         // OCR can detect an error even when the
                                         // accessibility tree cannot. Stop rather
                                         // than retrying the form underneath it.
@@ -1968,7 +2112,7 @@ class BdvAccessibilityService : AccessibilityService() {
             val currentPackage = currentRoot?.packageName?.toString()
             if (prefs.getBoolean("automation_active", false) &&
                 isExpectedBdvWindow(currentPackage, expectedPackage)) {
-                fallbackAccessibilityNavigation(expectedPackage, true)
+                fallbackAccessibilityNavigation(expectedPackage, LEGACY_NAVIGATION)
             }
         }, 700L)
     }
