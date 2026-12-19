@@ -50,6 +50,8 @@ class BdvAccessibilityService : AccessibilityService() {
     private var continueRetryLoopActive = false
     private var compraEnableWatchActive = false
     private var lastClickedTarget = ""
+    private var lastNavigationScreenSignature = ""
+    private var lastObservedForegroundPackage = ""
     // Desired currency is inferred from the BDV field label, never from a hardcoded account number.
     private var pendingAccountKind: String? = null
     private var pendingFormChoiceKey: String? = null
@@ -96,6 +98,7 @@ class BdvAccessibilityService : AccessibilityService() {
             setOnClickListener {
                 val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
                 val activate = !prefs.getBoolean("automation_active", false)
+                if (activate) resetNavigationCycle()
                 prefs.edit()
                     .putBoolean("automation_active", activate)
                     .putString(
@@ -499,6 +502,21 @@ class BdvAccessibilityService : AccessibilityService() {
         val hasCompraAccessibilityLabel = labels.any {
             it.trim().equals("Compra", true)
         }
+        // Detectar regreso desde Compra al menú raíz. El estado anterior no
+        // puede bloquear una nueva secuencia Divisas -> Compra.
+        val returnedToDivisasMenu = lastClickedTarget.equals("Compra", true) &&
+            hasDivisasAccessibilityLabel && !hasCompraAccessibilityLabel
+        if (returnedToDivisasMenu) {
+            lastClickedTarget = ""
+            lastOcrTapTarget = ""
+            lastOcrTapAt = 0L
+            lastNavigationClickAt = 0L
+            lastActionKey = ""
+            lastActionScreenSignature = ""
+            getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                .putString("last_service_status", "Regreso al menú Divisas detectado. Reiniciando navegación.")
+                .apply()
+        }
         // If BDV exposes Divisas but omits Compra from its accessibility tree
         // after the first tap, OCR must still inspect the screen. Otherwise the
         // service sees Divisas forever and never discovers the Compra option.
@@ -522,8 +540,9 @@ class BdvAccessibilityService : AccessibilityService() {
             !prefs.getBoolean("final_amount_submitted", false) &&
             !prefs.getBoolean("limit_back_sent", false) &&
             !joined.contains("monto máximo")
+        val navigationRestartNeedsOcr = returnedToDivisasMenu
         if ((noNavigationLabels || menuMayBeCanvasOnly || compraWithoutDivisasNeedsOcr ||
-                amountScreenNeedsOcr || probeNeedsLimitOcr) &&
+                navigationRestartNeedsOcr || amountScreenNeedsOcr || probeNeedsLimitOcr) &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             requestOcrNavigation(
                 packageName,
@@ -1717,5 +1736,24 @@ class BdvAccessibilityService : AccessibilityService() {
         return null
     }
 
-    override fun onInterrupt() { }
+    private fun resetNavigationCycle() {
+        lastClickedTarget = ""
+        lastOcrTapTarget = ""
+        lastOcrTapAt = 0L
+        lastNavigationClickAt = 0L
+        lastActionKey = ""
+        lastActionScreenSignature = ""
+        restartPending = false
+        unexpectedErrorActive = false
+        pendingAccountKind = null
+    }
+
+    override fun onInterrupt() {
+        // Android interrumpió el servicio: al reanudarse no conservar bloqueos
+        // de navegación que impidan volver a Divisas -> Compra.
+        resetNavigationCycle()
+        getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+            .putString("last_service_status", "Servicio de accesibilidad interrumpido. El siguiente START reiniciará la navegación.")
+            .apply()
+    }
 }
