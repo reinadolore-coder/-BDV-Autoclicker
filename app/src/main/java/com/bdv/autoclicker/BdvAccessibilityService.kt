@@ -91,10 +91,23 @@ class BdvAccessibilityService : AccessibilityService() {
     private var lastBdvPackage = ""
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainExecutor = Executor { command -> mainHandler.post(command) }
+    private var logOverlay: android.widget.TextView? = null
+    private var lastScreenName = ""
+    private var lastConfirmTapAt = 0L
+    private val statusLogListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
+        if (key == "last_service_status") {
+            val msg = p.getString(key, null)
+            if (!msg.isNullOrBlank()) BotLog.add(p, msg)
+        }
+        if (key == BotLog.KEY) mainHandler.post { refreshLogOverlay() }
+    }
     private val textRecognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        val logPrefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        logPrefs.registerOnSharedPreferenceChangeListener(statusLogListener)
+        BotLog.add(logPrefs, "Servicio de accesibilidad conectado.")
         // El control flotante se muestra cuando BDV pasa a primer plano.
         // No se muestra sobre la pantalla de configuración del asistente.
     }
@@ -117,8 +130,9 @@ class BdvAccessibilityService : AccessibilityService() {
             setOnClickListener {
                 val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
                 val activate = !prefs.getBoolean("automation_active", false)
-                if (activate) { resetNavigationCycle(); heartbeatCycles = 0 }
+                if (activate) { resetNavigationCycle(); heartbeatCycles = 0; lastScreenName = "" }
                 prefs.edit()
+                    .putBoolean("final_continue_sent", false)
                     .putBoolean("automation_active", activate)
                     .putString(
                         "last_service_status",
@@ -230,6 +244,7 @@ class BdvAccessibilityService : AccessibilityService() {
             floatingStartButton = button
             floatingStartParams = params
             updateFloatingButton()
+            showLogOverlay(wm)
         } catch (_: Exception) {
             floatingStartButton = null
             overlayWindowManager = null
@@ -250,7 +265,50 @@ class BdvAccessibilityService : AccessibilityService() {
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
 
+    /** Registro visible encima de BDV: últimas acciones del bot. No recibe toques. */
+    private fun showLogOverlay(wm: WindowManager) {
+        if (logOverlay != null) return
+        val tv = android.widget.TextView(this).apply {
+            textSize = 10f
+            setTextColor(Color.rgb(255, 235, 150))
+            typeface = android.graphics.Typeface.MONOSPACE
+            setPadding(dp(6), dp(3), dp(6), dp(3))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setColor(Color.argb(200, 0, 0, 0))
+            }
+            maxLines = 5
+        }
+        val lp = WindowManager.LayoutParams(
+            (resources.displayMetrics.widthPixels * 0.62f).toInt(),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(6)
+            y = dp(34)
+        }
+        try {
+            wm.addView(tv, lp)
+            logOverlay = tv
+            refreshLogOverlay()
+        } catch (_: Exception) { logOverlay = null }
+    }
+
+    private fun refreshLogOverlay() {
+        val tv = logOverlay ?: return
+        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        val lines = BotLog.lines(prefs).takeLast(5)
+        tv.text = if (lines.isEmpty()) "Registro del bot: sin acciones." else lines.joinToString("\n")
+    }
+
     private fun removeFloatingStartButton() {
+        logOverlay?.let { v -> try { overlayWindowManager?.removeView(v) } catch (_: Exception) { } }
+        logOverlay = null
         val button = floatingStartButton ?: return
         try { overlayWindowManager?.removeView(button) } catch (_: Exception) { }
         floatingStartButton = null
@@ -503,11 +561,8 @@ class BdvAccessibilityService : AccessibilityService() {
             if (authFailure) {
                 prefs.edit()
                     .putBoolean("biometric_prompt_pending", false)
-                    .putBoolean("automation_active", false)
-                    .putString("last_service_status", "La autenticación biométrica falló o fue cancelada. Bot detenido; vuelve a autenticarte y pulsa START.")
+                    .putString("last_service_status", "Huella no validada o cancelada. El bot sigue: volverá a tocar Continuar y BDV pedirá la huella otra vez.")
                     .apply()
-                updateFloatingButton()
-                Toast.makeText(this, "Huella no validada. Bot detenido por seguridad.", Toast.LENGTH_LONG).show()
                 return
             }
             val originSignature = prefs.getString("biometric_origin_signature", "").orEmpty()
@@ -518,18 +573,10 @@ class BdvAccessibilityService : AccessibilityService() {
                 .putBoolean("biometric_prompt_pending", false)
                 .remove("biometric_origin_signature")
                 .apply()
-            if (!screenAdvanced) {
-                prefs.edit()
-                    .putBoolean("automation_active", false)
-                    .putString("last_service_status", "La ventana biométrica se cerró, pero BDV no mostró un cambio de pantalla verificable. Bot detenido por seguridad; verifica el resultado y pulsa START si corresponde.")
-                    .apply()
-                updateFloatingButton()
-                Toast.makeText(this, "No pude verificar que BDV aceptó la huella. Bot detenido; revisa el banco.", Toast.LENGTH_LONG).show()
-                return
-            }
             prefs.edit().putString(
                 "last_service_status",
-                "BDV mostró un cambio de pantalla después de la autenticación. Reanudando solo los pasos permitidos; la confirmación final sigue siendo manual."
+                if (screenAdvanced) "Huella aceptada: BDV pasó a la siguiente pantalla. El bot continúa."
+                else "Ventana de huella cerrada; BDV sigue en la misma pantalla. El bot continúa."
             ).apply()
             Toast.makeText(this, "BDV avanzó después de la autenticación; retomando el flujo.", Toast.LENGTH_SHORT).show()
         }
@@ -1604,6 +1651,16 @@ class BdvAccessibilityService : AccessibilityService() {
             return
         }
 
+        // Recibo de compra (después de Destino/Actividad): tocar Continuar.
+        if (prefs.getBoolean("final_continue_sent", false) && ls.none { it.plain == "limpiar" }) {
+            if (tapLabel("Continuar")) {
+                prefs.edit().putLong("final_continue_at", now).apply()
+                status("Recibo de compra: tocando Continuar.")
+            }
+            lastFormActionAt = now
+            return
+        }
+
         // 3. Pantalla de cuentas y monto.
         val originSel = ls.firstOrNull { it.plain in listOf("cuenta a debitar", "cuenta de origen", "cuenta origen") }
         val destSel = ls.firstOrNull { it.plain in listOf("cuenta destino", "cuenta de destino") }
@@ -1759,10 +1816,37 @@ class BdvAccessibilityService : AccessibilityService() {
         walk(root)
         val lower = items.map { it.text.lowercase(Locale.ROOT).trimEnd(':').trim() }
         val joined = lower.joinToString(" ")
+        val pj = plainText(joined)
+
+        // Registrar cada pantalla nueva que muestra BDV.
+        val screenName = when {
+            pj.contains("mecanismo cerrado") -> "Aviso: Mecanismo cerrado"
+            pj.contains("error inesperado") || pj.contains("error interno") -> "Aviso: error de BDV"
+            pj.contains("mas tarde") || pj.contains("intenta luego") -> "Aviso: operaciones más tarde"
+            lower.any { it == "confirmar" || it == "confirmar compra" } -> "Pantalla 4: confirmar compra"
+            pj.contains("destino de los fondos") || pj.contains("actividad economica") -> "Pantalla 3: destino y actividad"
+            lower.any { it == "monto" || it.startsWith("monto (") } -> "Pantalla 2: cuentas y monto"
+            pj.contains("cuenta a debitar") || pj.contains("cuenta destino") -> "Pantalla 1: elegir cuentas"
+            lower.contains("venta") && lower.contains("retiro") -> "Submenú de Divisas abierto"
+            pj.contains("comprobante") || pj.contains("exitos") -> "Comprobante / resultado"
+            lower.any { it == "divisas" } -> "Inicio o barra inferior de BDV"
+            else -> "Pantalla no reconocida"
+        }
+        if (screenName != lastScreenName) {
+            lastScreenName = screenName
+            BotLog.add(prefs, "📱 $screenName")
+        }
+        // BDV volvió al inicio/submenú tras el último Continuar: empezar de nuevo.
+        if ((screenName.startsWith("Submenú") || screenName.startsWith("Inicio")) &&
+            prefs.getBoolean("final_continue_sent", false) &&
+            System.currentTimeMillis() - prefs.getLong("final_continue_at", 0L) > 15000L) {
+            prefs.edit().putBoolean("final_continue_sent", false).apply()
+            BotLog.add(prefs, "BDV regresó al inicio; reinicio el ciclo Divisas → Compra.")
+        }
 
         // Compra terminada: detener para no comprar dos veces.
         if (prefs.getBoolean("final_continue_sent", false) &&
-            listOf("exitos", "comprobante", "operación realizada", "operacion realizada", "procesada con éxito")
+            listOf("exitos", "comprobante", "operación realizada", "operacion realizada", "procesada con éxito", "compra realizada")
                 .any { joined.contains(it) }) {
             prefs.edit().putBoolean("automation_active", false)
                 .putBoolean("final_continue_sent", false)
@@ -1771,6 +1855,43 @@ class BdvAccessibilityService : AccessibilityService() {
             Toast.makeText(this, "Compra realizada. Bot detenido.", Toast.LENGTH_LONG).show()
             return
         }
+
+        // Pantalla final: Confirmar la compra (después de Destino/Actividad).
+        if (prefs.getBoolean("final_continue_sent", false) && !screenName.startsWith("Aviso")) {
+            val confirm = items.filter {
+                val t = plainText(it.text).trimEnd('.', ' ')
+                (t == "confirmar" || t == "confirmar compra") && !it.rect.isEmpty
+            }.distinctBy { it.rect.flattenToString() }
+            if (confirm.isNotEmpty()) {
+                val nowC = System.currentTimeMillis()
+                if (nowC - lastConfirmTapAt >= 3000L) {
+                    lastConfirmTapAt = nowC
+                    val r = confirm.last().rect
+                    if (sendTap(r.exactCenterX(), r.exactCenterY())) {
+                        prefs.edit().putLong("final_continue_at", nowC)
+                            .putString("last_service_status", "Pantalla de confirmación: tocando Confirmar.").apply()
+                    }
+                }
+                return
+            }
+            val receiptContinue = items.filter {
+                plainText(it.text) == "continuar" && !it.rect.isEmpty
+            }.distinctBy { it.rect.flattenToString() }
+            val hasLimpiar = items.any { plainText(it.text) == "limpiar" }
+            if (receiptContinue.isNotEmpty() && !hasLimpiar) {
+                val nowC = System.currentTimeMillis()
+                if (nowC - lastConfirmTapAt >= 3000L) {
+                    lastConfirmTapAt = nowC
+                    val r = receiptContinue.last().rect
+                    if (sendTap(r.exactCenterX(), r.exactCenterY())) {
+                        prefs.edit().putLong("final_continue_at", nowC)
+                            .putString("last_service_status", "Recibo de compra: tocando Continuar.").apply()
+                    }
+                }
+                return
+            }
+        }
+
         val formVisible = lower.any {
             it == "monto" || it == "cuenta a debitar" || it == "cuenta destino" ||
                 it == "destino de los fondos" || it.startsWith("monto máximo") ||

@@ -46,6 +46,13 @@ class MainActivity : Activity() {
     private lateinit var limitStatus: TextView
     private lateinit var automationStatus: TextView
     private lateinit var balancesStatus: TextView
+    private var botLogView: TextView? = null
+    private val logRefreshTask = object : Runnable {
+        override fun run() {
+            refreshBotLog()
+            rateHandler.postDelayed(this, 1000L)
+        }
+    }
     private lateinit var accountCardView: View
     private lateinit var calculateButton: Button
     private var detectedLimitUsd: Double? = null
@@ -406,6 +413,36 @@ class MainActivity : Activity() {
         }
 
         content.addView(space(4))
+        val logCard = card()
+        logCard.addView(sectionTitle("REGISTRO DEL BOT", "Cada pantalla y acción, la más reciente arriba. Si se queda quieto, aquí ves dónde.", green))
+        val logText = TextView(this).apply {
+            textSize = 11f
+            setTextColor(Color.rgb(255, 235, 150))
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = rounded(intArrayOf(Color.rgb(2, 12, 30), Color.rgb(2, 12, 30)), 10)
+            text = "Sin acciones registradas."
+        }
+        botLogView = logText
+        logCard.addView(logText, fullWidth())
+        val logButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        logButtons.addView(actionButton("Compartir registro", cyan) {
+            val all = BotLog.lines(getSharedPreferences("bdv_state", MODE_PRIVATE)).joinToString("\n")
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, if (all.isBlank()) "Registro vacío." else all)
+            }
+            startActivity(Intent.createChooser(send, "Compartir registro del bot"))
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        logButtons.addView(space(6).apply { layoutParams = LinearLayout.LayoutParams(dp(6), 1) })
+        logButtons.addView(actionButton("Borrar registro", amber) {
+            BotLog.clear(getSharedPreferences("bdv_state", MODE_PRIVATE))
+            refreshBotLog()
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        logCard.addView(logButtons, fullWidth())
+        content.addView(logCard, fullWidth())
+        content.addView(space(4))
         val note = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(7), dp(10), dp(7))
@@ -413,7 +450,7 @@ class MainActivity : Activity() {
         }
         note.addView(text("🛡  USO SEGURO", 12f, Color.rgb(255, 197, 25), true))
         note.addView(text(
-            "La app observa etiquetas visibles no editables. No lee claves, PIN, OTP ni datos biométricos; tampoco pulsa confirmar ni ejecuta compras. La huella y la confirmación permanecen bajo tu control. La tasa se consulta a través de BCV Today, un servicio independiente y no una API oficial del BCV.",
+            "La app observa etiquetas visibles no editables. No lee claves, PIN, OTP ni datos biométricos. La huella la colocas tú; el bot completa las pantallas y toca Continuar y Confirmar. La tasa se consulta a través de BCV Today, un servicio independiente y no una API oficial del BCV.",
             10f, Color.rgb(255, 220, 130), false
         ))
         content.addView(note, fullWidth())
@@ -509,8 +546,26 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
+    private fun refreshBotLog() {
+        val view = botLogView ?: return
+        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        val lines = BotLog.lines(prefs)
+        view.text = if (lines.isEmpty()) "Sin acciones registradas." else lines.takeLast(40).reversed().joinToString("\n")
+        if (::automationStatus.isInitialized) {
+            val status = prefs.getString("last_service_status", null)
+            automationStatus.text = status?.let { "Estado del bot: $it" } ?: "Estado del bot: sin actividad registrada."
+        }
+    }
+
+    override fun onPause() {
+        rateHandler.removeCallbacks(logRefreshTask)
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        rateHandler.removeCallbacks(logRefreshTask)
+        rateHandler.post(logRefreshTask)
         if (::limitStatus.isInitialized) {
             rateHandler.removeCallbacks(rateRefreshTask)
             rateHandler.postDelayed(rateRefreshTask, 15 * 60 * 1000L)
@@ -549,6 +604,7 @@ class MainActivity : Activity() {
             .putBoolean("limit_retry_pending", false)
             .putBoolean("limit_back_sent", false)
             .putBoolean("final_amount_submitted", false)
+            .putBoolean("final_continue_sent", false)
             .apply()
         detectedLimitUsd = null
         readDetectedLimit()
