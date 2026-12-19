@@ -71,9 +71,12 @@ class MainActivity : Activity() {
     private val amber = Color.rgb(184, 115, 20)    // #B87314
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Cada inicio comienza sin un monto de compra preconfigurado.
-        getSharedPreferences("bdv_state", MODE_PRIVATE).edit().remove("target_usd").apply()
         super.onCreate(savedInstanceState)
+        // Limpiar el monto solo al abrir la app desde cero, no al recrear
+        // MainActivity por rotación o por una recreación del sistema.
+        if (savedInstanceState == null) {
+            getSharedPreferences("bdv_state", MODE_PRIVATE).edit().remove("target_usd").apply()
+        }
         window.statusBarColor = navy
         window.navigationBarColor = navy
         window.decorView.systemUiVisibility = 0
@@ -202,6 +205,7 @@ class MainActivity : Activity() {
         val formChoiceCard = card()
         formChoiceCard.addView(sectionTitle("DATOS DEL FORMULARIO", "Se aplicarán después de las huellas."))
         fun choiceRow(title: String, key: String, options: List<String>) {
+            val accountPrefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
             formChoiceCard.addView(text(title, 12f, Color.WHITE, true))
             val spinner = android.widget.Spinner(this).apply {
                 adapter = object : android.widget.ArrayAdapter<String>(
