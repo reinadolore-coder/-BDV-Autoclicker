@@ -964,22 +964,24 @@ class BdvAccessibilityService : AccessibilityService() {
             listOf(500.0, 300.0, 250.0, 200.0, 150.0, 100.0)
         }
 
-        // Escoger el mayor importe de prueba permitido por el saldo, siempre
-        // reservando el 0,5 % de comisión. Si BDV ya mostró el límite vigente,
-        // ese límite también es un tope obligatorio.
+        // Usar exclusivamente la tasa que muestra BDV para calcular el poder
+        // de compra. No añadir 0,5 % aquí: BDV aplica la comisión/exoneración
+        // según la cuenta seleccionada y el formulario. Si el banco rechaza
+        // por saldo, ese rechazo debe detener el intento y no repetir el mismo monto.
+        // El límite vigente de BDV y el objetivo configurado siguen siendo topes.
         val balanceBasedProbe = candidateAmounts
-            .firstOrNull { availableUsd >= it * 1.005 }
+            .firstOrNull { availableUsd >= it }
             ?: run {
                 prefs.edit().putString(
                     "last_service_status",
-                    "Saldo insuficiente para el menor importe de prueba (100 USD más 0,5 %). No se enviará ningún monto."
+                    "Saldo insuficiente incluso para el menor importe de prueba (100 USD a la tasa mostrada por BDV). No se enviará ningún monto."
                 ).apply()
                 return null
             }
 
         var safeProbe = currentBdvLimit?.let { minOf(balanceBasedProbe, it) } ?: balanceBasedProbe
         configuredTarget?.takeIf { it > 0 }?.let { safeProbe = minOf(safeProbe, it) }
-        if (safeProbe <= 0 || safeProbe * 1.005 > availableUsd) {
+        if (safeProbe <= 0 || safeProbe > availableUsd) {
             prefs.edit().putString(
                 "last_service_status",
                 "El saldo, el límite vigente de BDV y el monto configurado no permiten un importe seguro. No se enviará."
