@@ -265,9 +265,17 @@ class BdvAccessibilityService : AccessibilityService() {
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
 
-    /** Registro visible encima de BDV: últimas acciones del bot. No recibe toques. */
+    /** Registro visible encima de BDV. Se puede arrastrar; un toque lo minimiza o lo expande. */
+    private var logOverlayParams: WindowManager.LayoutParams? = null
+    private var logDownRawX = 0f
+    private var logDownRawY = 0f
+    private var logStartX = 0
+    private var logStartY = 0
+    private var logDragged = false
+
     private fun showLogOverlay(wm: WindowManager) {
         if (logOverlay != null) return
+        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         val tv = android.widget.TextView(this).apply {
             textSize = 10f
             setTextColor(Color.rgb(255, 235, 150))
@@ -276,39 +284,87 @@ class BdvAccessibilityService : AccessibilityService() {
             background = GradientDrawable().apply {
                 cornerRadius = dp(8).toFloat()
                 setColor(Color.argb(200, 0, 0, 0))
+                setStroke(dp(1), Color.argb(160, 255, 235, 150))
             }
             maxLines = 5
         }
         val lp = WindowManager.LayoutParams(
-            (resources.displayMetrics.widthPixels * 0.62f).toInt(),
+            WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(6)
-            y = dp(34)
+            x = prefs.getInt("log_overlay_x", dp(6)).coerceAtLeast(0)
+            y = prefs.getInt("log_overlay_y", dp(34)).coerceAtLeast(0)
+        }
+        tv.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    logDownRawX = event.rawX
+                    logDownRawY = event.rawY
+                    logStartX = lp.x
+                    logStartY = lp.y
+                    logDragged = false
+                    true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - logDownRawX
+                    val dy = event.rawY - logDownRawY
+                    val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+                    if (kotlin.math.abs(dx) > slop || kotlin.math.abs(dy) > slop) logDragged = true
+                    if (logDragged) {
+                        lp.x = (logStartX + dx.toInt()).coerceAtLeast(0)
+                        lp.y = (logStartY + dy.toInt()).coerceAtLeast(0)
+                        try { wm.updateViewLayout(view, lp) } catch (_: Exception) { }
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    if (logDragged) {
+                        prefs.edit().putInt("log_overlay_x", lp.x).putInt("log_overlay_y", lp.y).apply()
+                    } else {
+                        val minimized = !prefs.getBoolean("log_overlay_minimized", false)
+                        prefs.edit().putBoolean("log_overlay_minimized", minimized).apply()
+                        refreshLogOverlay()
+                        try { wm.updateViewLayout(view, lp) } catch (_: Exception) { }
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> { logDragged = false; true }
+                else -> false
+            }
         }
         try {
             wm.addView(tv, lp)
             logOverlay = tv
+            logOverlayParams = lp
             refreshLogOverlay()
-        } catch (_: Exception) { logOverlay = null }
+        } catch (_: Exception) { logOverlay = null; logOverlayParams = null }
     }
 
     private fun refreshLogOverlay() {
         val tv = logOverlay ?: return
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        if (prefs.getBoolean("log_overlay_minimized", false)) {
+            tv.maxLines = 1
+            tv.maxWidth = Int.MAX_VALUE
+            tv.text = "\uD83D\uDCCB LOG"
+            return
+        }
+        tv.maxLines = 6
+        tv.maxWidth = (resources.displayMetrics.widthPixels * 0.62f).toInt()
         val lines = BotLog.lines(prefs).takeLast(5)
-        tv.text = if (lines.isEmpty()) "Registro del bot: sin acciones." else lines.joinToString("\n")
+        val body = if (lines.isEmpty()) "Registro del bot: sin acciones." else lines.joinToString("\n")
+        tv.text = body + "\n(toca = ocultar · arrastra = mover)"
     }
 
     private fun removeFloatingStartButton() {
         logOverlay?.let { v -> try { overlayWindowManager?.removeView(v) } catch (_: Exception) { } }
         logOverlay = null
+        logOverlayParams = null
         val button = floatingStartButton ?: return
         try { overlayWindowManager?.removeView(button) } catch (_: Exception) { }
         floatingStartButton = null
