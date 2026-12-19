@@ -991,10 +991,12 @@ class BdvAccessibilityService : AccessibilityService() {
                         val display = Point()
                         @Suppress("DEPRECATION")
                         (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealSize(display)
-                        // Compra is allowed only in the bottom navigation strip.
-                        // Transaction/history rows elsewhere on the page are ignored.
+                        // Compra appears in the expanded Divisas bottom sheet, which
+                        // starts above the bottom 12% boundary on some BDV layouts.
+                        // Restrict to the lower menu region, but not so low that the
+                        // actual Compra row inside the sheet is filtered out.
                         if (!bounds.isEmpty && display.y > 0 &&
-                            bounds.centerY() >= (display.y * 0.88f).toInt()) {
+                            bounds.centerY() >= (display.y * 0.72f).toInt()) {
                             matches.add(node)
                         }
                     }
