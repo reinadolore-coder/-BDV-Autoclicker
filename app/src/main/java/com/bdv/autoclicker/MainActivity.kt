@@ -95,13 +95,17 @@ class MainActivity : Activity() {
             background = rounded(intArrayOf(Color.rgb(10, 61, 143), Color.rgb(14, 99, 201)), 18)
         }
         hero.addView(text("BDV  •  ASISTENTE", 12f, Color.WHITE, true))
-        hero.addView(text("Compra de divisas", 20f, Color.WHITE, true).apply {
-            setPadding(0, dp(4), 0, dp(2))
+        hero.addView(text("Compra de divisas", 18f, Color.WHITE, true).apply {
+            setPadding(0, dp(2), 0, dp(1))
         })
-        hero.addView(text("Configura el monto y tus cuentas.", 12f, Color.WHITE, false))
+        hero.addView(text("Configura monto, cuentas y datos.", 11f, Color.WHITE, false))
         content.addView(hero, fullWidth())
 
-        content.addView(space(2))
+        content.addView(space(3))
+        val topCards = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+        }
         val rateCard = card()
         rateCard.addView(sectionTitle("TASA BCV DEL DÍA", "Actualización diaria"))
         bcvRate = EditText(this).apply {
@@ -121,9 +125,10 @@ class MainActivity : Activity() {
         }
         rateCard.addView(rateStatus)
         rateCard.addView(actionButton("Actualizar tasa", amber) { fetchBcvRate() }, fullWidth())
-        content.addView(rateCard, fullWidth())
+        topCards.addView(rateCard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = dp(4)
+        })
 
-        content.addView(space(3))
         val amountCard = card()
         amountCard.addView(sectionTitle("MONTO A COMPRAR · USD", "Se enviará este mismo monto, sujeto a saldo y límite BDV."))
         amount = EditText(this).apply {
@@ -172,7 +177,10 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, dp(2))
         }
         amountCard.addView(limitStatus)
-        content.addView(amountCard, fullWidth())
+        topCards.addView(amountCard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = dp(4)
+        })
+        content.addView(topCards, fullWidth())
 
         // Optional account matchers let the user choose among multiple BDV
         // accounts without embedding account numbers in the application.
@@ -390,8 +398,8 @@ class MainActivity : Activity() {
 
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(10), dp(7), dp(10), dp(7))
-        background = rounded(intArrayOf(cardBlue, cardBlue), 16, Color.rgb(46, 95, 163))
+        setPadding(dp(8), dp(5), dp(8), dp(5))
+        background = rounded(intArrayOf(cardBlue, cardBlue), 14, Color.rgb(46, 95, 163))
     }
 
     private fun sectionTitle(title: String, subtitle: String): View {
