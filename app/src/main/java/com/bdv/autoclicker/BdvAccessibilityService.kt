@@ -707,8 +707,13 @@ class BdvAccessibilityService : AccessibilityService() {
             .putBoolean("limit_retry_pending", false)
             .putBoolean("limit_back_sent", false)
             .putBoolean("final_amount_submitted", false)
+            .putBoolean("origin_account_selected", false)
+            .putBoolean("destination_account_selected", false)
             .putBoolean("new_limit_required", true)
             .apply()
+        pendingAccountKind = null
+        pendingFormChoiceKey = null
+        lastFilledFieldKey = ""
     }
 
     /**
