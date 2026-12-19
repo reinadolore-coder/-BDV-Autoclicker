@@ -596,9 +596,9 @@ class MainActivity : Activity() {
             else -> "\nMonto dentro del límite detectado de BDV."
         }
         result.text = buildString {
-            append("Compra: ${fmt.format(requested)} USD\\n")
-            append("Equivalente: Bs. ${fmt.format(baseVes)}\\n")
-            if (commissionEnabled) append("Comisión 0,5 %: Bs. ${fmt.format(feeVes)}\\n")
+            append("Compra: ${fmt.format(requested)} USD\n")
+            append("Equivalente: Bs. ${fmt.format(baseVes)}\n")
+            if (commissionEnabled) append("Comisión 0,5 %: Bs. ${fmt.format(feeVes)}\n")
             append("Saldo requerido: Bs. ${fmt.format(totalVes)}")
             append(warning)
         }
