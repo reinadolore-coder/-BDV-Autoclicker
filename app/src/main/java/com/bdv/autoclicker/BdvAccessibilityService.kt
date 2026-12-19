@@ -449,6 +449,52 @@ class BdvAccessibilityService : AccessibilityService() {
             }
         }
 
+        // Completa únicamente listas cuyos valores exactos fueron escritos
+        // por la persona en la configuración. Nunca elige una actividad o destino
+        // económico por inferencia ni avanza a la confirmación final.
+        if (!unexpectedError && !mechanismClosed) {
+            val configuredChoices = listOf(
+                "funds_destination" to listOf("Destino de los fondos", "Destino de fondos"),
+                "economic_activity" to listOf("Actividad Económica", "Actividad economica")
+            )
+            val pendingChoice = pendingFormChoiceKey
+            if (pendingChoice == null) {
+                val choice = configuredChoices.firstOrNull { (key, selectorLabels) ->
+                    !prefs.getString(key, "").orEmpty().isBlank() &&
+                        selectorLabels.any { selector ->
+                            labels.any { it.trim().trimEnd(':').equals(selector, true) }
+                        }
+                }
+                if (choice != null) {
+                    val (key, selectorLabels) = choice
+                    val selector = selectorLabels.firstOrNull { wanted ->
+                        labels.any { it.trim().trimEnd(':').equals(wanted, true) }
+                    }
+                    if (selector != null && clickUniqueExactLabel(root, selector)) {
+                        pendingFormChoiceKey = key
+                        val fieldName = if (key == "funds_destination") "Destino de los fondos" else "Actividad económica"
+                        prefs.edit().putString(
+                            "last_service_status",
+                            "Lista $fieldName abierta; buscando la opción exacta configurada."
+                        ).apply()
+                    }
+                }
+            } else {
+                val configuredValue = prefs.getString(pendingChoice, "").orEmpty().trim()
+                val exactOption = labels.firstOrNull {
+                    it.trim().trimEnd(':').equals(configuredValue, ignoreCase = true)
+                }
+                if (configuredValue.isNotBlank() && exactOption != null &&
+                    clickUniqueExactLabel(root, exactOption)) {
+                    pendingFormChoiceKey = null
+                    prefs.edit().putString(
+                        "last_service_status",
+                        "Opción seleccionada en formulario BDV: $configuredValue."
+                    ).apply()
+                }
+            }
+        }
+
         // Event-driven progression. Ignore dynamic countdown/number labels in
         // the screen signature so a changing timer cannot trigger repeat taps.
         // A disabled button remains eligible on the next content-change event.
