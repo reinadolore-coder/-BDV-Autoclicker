@@ -938,23 +938,39 @@ class BdvAccessibilityService : AccessibilityService() {
             return null
         }
         val availableUsd = balance / rate
-        val safeProbe = if (!afterMechanismClosed) {
-            // Primer intento de cada apertura: 500 USD + 0,5 % de comisión.
-            if (availableUsd < 502.5) {
-                prefs.edit().putString("last_service_status", "El primer intento requiere 500 USD más 0,5 % de comisión; saldo insuficiente.").apply()
+        val currentBdvLimit = prefs.getString("limit_usd", null)
+            ?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
+        if (afterMechanismClosed && currentBdvLimit == null) {
+            prefs.edit().putString(
+                "last_service_status",
+                "Mecanismo cerrado: esperando leer el nuevo límite vigente de BDV. No enviaré otro monto sin ese dato."
+            ).apply()
+            return null
+        }
+
+        // Escoger el mayor importe de prueba permitido por el saldo, siempre
+        // reservando el 0,5 % de comisión. Si BDV ya mostró el límite vigente,
+        // ese límite también es un tope obligatorio.
+        val balanceBasedProbe = listOf(500.0, 300.0, 250.0, 200.0, 150.0, 100.0)
+            .firstOrNull { availableUsd >= it * 1.005 }
+            ?: run {
+                prefs.edit().putString(
+                    "last_service_status",
+                    "Saldo insuficiente para el menor importe de prueba (100 USD más 0,5 %). No se enviará ningún monto."
+                ).apply()
                 return null
             }
-            500.0
-        } else {
-            // Después del cierre, el importe varía según el saldo actualizado.
-            listOf(300.0, 250.0, 200.0, 150.0, 100.0)
-                .firstOrNull { availableUsd >= it * 1.005 }
-                ?: run {
-                    prefs.edit().putString("last_service_status", "Saldo insuficiente para un nuevo intento después de Mecanismo cerrado.").apply()
-                    return null
-                }
+
+        var safeProbe = currentBdvLimit?.let { minOf(balanceBasedProbe, it) } ?: balanceBasedProbe
+        configuredTarget?.takeIf { it > 0 }?.let { safeProbe = minOf(safeProbe, it) }
+        if (safeProbe <= 0 || safeProbe * 1.005 > availableUsd) {
+            prefs.edit().putString(
+                "last_service_status",
+                "El saldo, el límite vigente de BDV y el monto configurado no permiten un importe seguro. No se enviará."
+            ).apply()
+            return null
         }
-        return configuredTarget?.takeIf { it > 0 }?.let { minOf(it, safeProbe) } ?: safeProbe
+        return safeProbe
     }
 
     private fun isExpectedBdvWindow(activePackage: String?, expectedPackage: String): Boolean {
