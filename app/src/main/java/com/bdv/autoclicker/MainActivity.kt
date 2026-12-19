@@ -505,7 +505,7 @@ class MainActivity : Activity() {
         if (!loggedIn) {
             // No mostrar datos residuales de una cuenta cerrada o no abierta.
             balancesStatus.text =
-                "No hay una cuenta BDV abierta en esta sesión.\\nDisponibilidad para comprar: 0,00 USD"
+                "No hay una cuenta BDV abierta en esta sesión.\nDisponibilidad para comprar: 0,00 USD"
             accountCardView.visibility = View.VISIBLE
             return
         }
@@ -525,8 +525,8 @@ class MainActivity : Activity() {
             ?.takeIf { it.isFinite() && it > 0 }
         val capacity = usdCapacity?.let { minOf(it, bankLimit ?: it) }
         balancesStatus.text = buildString {
-            if (!vesLabel.isNullOrBlank()) append("Saldo Cuenta Corriente: ").append(vesLabel).append("\\n")
-            if (!usdLabel.isNullOrBlank()) append("Saldo Cuenta USD: ").append(usdLabel).append("\\n")
+            if (!vesLabel.isNullOrBlank()) append("Saldo Cuenta Corriente: ").append(vesLabel).append("\n")
+            if (!usdLabel.isNullOrBlank()) append("Saldo Cuenta USD: ").append(usdLabel).append("\n")
             append("Disponibilidad para comprar: ")
             if (capacity != null) {
                 append(fmt.format(capacity)).append(" USD")
@@ -535,7 +535,7 @@ class MainActivity : Activity() {
             } else {
                 append("pendiente de lectura del saldo en bolívares")
             }
-            if (freshness.isNotBlank()) append("\\n").append(freshness)
+            if (freshness.isNotBlank()) append("\n").append(freshness)
         }
         accountCardView.visibility = if (updatedAt > 0L && (!vesLabel.isNullOrBlank() || !usdLabel.isNullOrBlank())) View.VISIBLE else View.GONE
     }
