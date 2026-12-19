@@ -27,6 +27,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.Toast
 import java.math.BigDecimal
+import java.util.Locale
 
 /**
  * Observes visible BDV labels and reports the limit actually displayed.
