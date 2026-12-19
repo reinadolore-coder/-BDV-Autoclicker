@@ -402,6 +402,24 @@ class BdvAccessibilityService : AccessibilityService() {
         collect(root)
         val joined = labels.joinToString(" ").lowercase()
 
+        // A transaction receipt/detail is not a navigation screen. BDV can leave
+        // the account carousel visible behind this sheet; never tap through it.
+        val transactionDetailSignals = listOf(
+            "número de comprobante", "numero de comprobante",
+            "operación cambiaria", "operacion cambiaria"
+        ).count { joined.contains(it) }
+        val transactionDetailVisible = transactionDetailSignals >= 2 ||
+            ((joined.contains("número de comprobante") || joined.contains("numero de comprobante")) &&
+                joined.contains("fecha") && joined.contains("hora"))
+        if (transactionDetailVisible) {
+            compraEnableWatchActive = false
+            prefs.edit().putString(
+                "last_service_status",
+                "Detalle de operación detectado. Navegación automática bloqueada para no tocar movimientos ni comprobantes; vuelve a Inicio y pulsa START."
+            ).apply()
+            return
+        }
+
         val bdvBiometricPrompt = listOf(
             "huella", "biométr", "biometric", "fingerprint", "coloque el dedo",
             "coloca tu dedo", "autenticación biométrica"
@@ -877,22 +895,26 @@ class BdvAccessibilityService : AccessibilityService() {
                     // Fast path: use the exact, unique accessibility control immediately.
                     // OCR is only a fallback when BDV does not expose a safe clickable node.
                     // This avoids waiting for screenshot throttling before the first menu tap.
-                    val clicked = clickUniqueExactLabel(root, actionTarget)
+                    // Divisas is only accepted from its actual bottom navigation
+                    // position. A matching word in history/content is not a menu control.
+                    val clicked = if (actionTarget.equals("Divisas", ignoreCase = true)) {
+                        tapUniqueVisibleDivisas(root)
+                    } else {
+                        clickUniqueExactLabel(root, actionTarget)
+                    }
                     if (clicked) {
                         lastActionKey = actionKey
                         lastActionScreenSignature = screenSignature
-                        lastClickedTarget = actionTarget
+                        if (!actionTarget.equals("Divisas", ignoreCase = true)) {
+                            lastClickedTarget = actionTarget
+                        }
                         lastNavigationClickAt = System.currentTimeMillis()
                         if (restartPending && actionTarget == "Divisas") {
                             restartPending = false
                         }
-                    } else if (actionTarget.equals("Divisas", ignoreCase = true)) {
-                        // First use the exact visible label's real bounds. This
-                        // handles BDV's custom menu when ACTION_CLICK is absent.
-                        val tapped = tapUniqueVisibleDivisas(root)
-                        if (!tapped && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            requestOcrNavigation(packageName)
-                        }
+                    } else if (actionTarget.equals("Divisas", ignoreCase = true) &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        requestOcrNavigation(packageName)
                     }
                 }
             }
@@ -1558,9 +1580,13 @@ class BdvAccessibilityService : AccessibilityService() {
                                                 .replace(Regex("""[^\p{L}\p{N}]+"""), " ")
                                                 .replace(Regex("""\s+"""), " ").trim()
                                         // Match complete labels despite OCR punctuation/spacing changes.
-                                        val divisas = lines.filter {
-                                            val label = normalizedNavigationLabel(it.text)
-                                            label == "divisas" || label == "menu divisas"
+                                        val divisas = lines.filter { line ->
+                                            val label = normalizedNavigationLabel(line.text)
+                                            val box = line.boundingBox
+                                            (label == "divisas" || label == "menu divisas") &&
+                                                box != null &&
+                                                box.centerY() >= (bitmap.height * 0.68f).toInt() &&
+                                                box.centerY() <= (bitmap.height * 0.94f).toInt()
                                         }
                                         // BDV menu placement varies; allow the lower 28% of the screen.
                                         // The form guard above prevents taps on purchase-form controls.
@@ -1817,10 +1843,18 @@ class BdvAccessibilityService : AccessibilityService() {
             for (i in 0 until node.childCount) find(node.getChild(i))
         }
         find(root)
+        val display = Point()
+        @Suppress("DEPRECATION")
+        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealSize(display)
         val unique = matches.distinctBy {
             val rect = android.graphics.Rect()
             it.getBoundsInScreen(rect)
             rect.flattenToString()
+        }.filter { node ->
+            val rect = android.graphics.Rect()
+            node.getBoundsInScreen(rect)
+            display.y > 0 && rect.centerY() >= (display.y * 0.68f).toInt() &&
+                rect.centerY() <= (display.y * 0.94f).toInt()
         }
         if (unique.size != 1) return false
         val bounds = android.graphics.Rect()
