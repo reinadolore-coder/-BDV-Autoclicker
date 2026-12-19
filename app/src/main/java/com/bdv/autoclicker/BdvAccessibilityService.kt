@@ -287,7 +287,11 @@ class BdvAccessibilityService : AccessibilityService() {
             it.contains("$") || it.contains("USD", ignoreCase = true) ||
                 it.contains("dólar", ignoreCase = true) || it.contains("dolar", ignoreCase = true)
         }
-        if (vesBalance != null || usdBalance != null) {
+        // Do not repopulate balances from the stale screen/dialog after
+        // "Mecanismo cerrado". Wait until the reset navigation reaches a fresh
+        // BDV screen and a new accessibility event arrives.
+        if ((vesBalance != null || usdBalance != null) &&
+            !joined.contains("mecanismo cerrado") && !restartPending) {
             val edit = prefs.edit()
             if (vesBalance != null) edit.putString("visible_balance_ves", vesBalance)
             if (usdBalance != null) edit.putString("visible_balance_usd", usdBalance)
