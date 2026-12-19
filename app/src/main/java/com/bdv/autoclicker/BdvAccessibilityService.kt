@@ -172,7 +172,12 @@ class BdvAccessibilityService : AccessibilityService() {
 
         val packageName = event.packageName?.toString() ?: return
         if (packageName == this.packageName) {
-            removeFloatingStartButton()
+            // Events emitted by our accessibility overlay also carry our package.
+            // Do not remove the floating control while BDV remains the active window.
+            val foregroundPackage = rootInActiveWindow?.packageName?.toString()
+            if (foregroundPackage == this.packageName) {
+                removeFloatingStartButton()
+            }
             return
         }
 
@@ -971,6 +976,11 @@ class BdvAccessibilityService : AccessibilityService() {
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 90))
             .build()
+        // Global guard: OCR may only target the two exact navigation labels,
+        // never any other button or form control. Keep a hard cooldown between gestures.
+        if (target != "Divisas" && target != "Compra") return
+        val now = System.currentTimeMillis()
+        if (now - lastOcrTapAt < 2200L) return
         val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 lastOcrTapTarget = target
