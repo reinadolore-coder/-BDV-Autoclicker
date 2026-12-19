@@ -598,7 +598,6 @@ class BdvAccessibilityService : AccessibilityService() {
         // económico por inferencia ni avanza a la confirmación final.
         if (!unexpectedError && !mechanismClosed) {
             val configuredChoices = listOf(
-                "funds_origin" to listOf("Origen de los fondos", "Origen de fondos"),
                 "funds_destination" to listOf("Destino de los fondos", "Destino de fondos"),
                 "economic_activity" to listOf("Actividad Económica", "Actividad economica")
             )
@@ -617,7 +616,7 @@ class BdvAccessibilityService : AccessibilityService() {
                     }
                     if (selector != null && clickUniqueExactLabel(root, selector)) {
                         pendingFormChoiceKey = key
-                        val fieldName = when (key) { "funds_origin" -> "Origen de los fondos"; "funds_destination" -> "Destino de los fondos"; else -> "Actividad económica" }
+                        val fieldName = if (key == "funds_destination") "Destino de los fondos" else "Actividad económica"
                         prefs.edit().putString(
                             "last_service_status",
                             "Lista $fieldName abierta; buscando la opción exacta configurada."
