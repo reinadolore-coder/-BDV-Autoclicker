@@ -853,13 +853,9 @@ class BdvAccessibilityService : AccessibilityService() {
                                         }
                                         if (divisas.size == 1 &&
                                             !lastClickedTarget.equals("Divisas", ignoreCase = true)) {
-                                            // Divisas always comes first, even when OCR also sees Compra.
+                                            // OCR may locate Divisas, but it never taps Compra:
+                                            // OCR cannot determine whether the bank has enabled that option.
                                             dispatchOcrTap(divisas.first().boundingBox, "Divisas", bitmap.width, bitmap.height)
-                                        } else if (compra.size == 1 &&
-                                            lastClickedTarget.equals("Divisas", ignoreCase = true) &&
-                                            !lastClickedTarget.equals("Compra", ignoreCase = true)) {
-                                            // Divisas was tapped and the menu now exposes Compra.
-                                            dispatchOcrTap(compra.first().boundingBox, "Compra", bitmap.width, bitmap.height)
                                         } else if (divisas.size == 1 &&
                                             lastClickedTarget.equals("Divisas", ignoreCase = true) &&
                                             compra.isEmpty()) {
@@ -1070,15 +1066,20 @@ class BdvAccessibilityService : AccessibilityService() {
             val descriptionLabel = node.contentDescription?.toString()?.trim()?.trimEnd(':').orEmpty()
             if (textLabel.equals(target, ignoreCase = true) ||
                 descriptionLabel.equals(target, ignoreCase = true)) {
+                // A disabled matching node is authoritative: do not climb to an
+                // enabled-looking parent and accidentally bypass BDV's grey state.
+                if (!node.isEnabled || !node.isVisibleToUser) return
                 var candidate: AccessibilityNodeInfo? = node
                 var depth = 0
                 while (candidate != null && depth < 7) {
-                    if (candidate.isClickable && candidate.isEnabled &&
-                        candidate.isVisibleToUser) {
-                        val rect = android.graphics.Rect()
-                        candidate.getBoundsInScreen(rect)
-                        val key = "${candidate.viewIdResourceName.orEmpty()}|${candidate.className}|${rect.flattenToString()}"
-                        candidates.putIfAbsent(key, candidate)
+                    if (candidate.isClickable && candidate.isVisibleToUser) {
+                        if (candidate.isEnabled) {
+                            val rect = android.graphics.Rect()
+                            candidate.getBoundsInScreen(rect)
+                            val key = "${candidate.viewIdResourceName.orEmpty()}|${candidate.className}|${rect.flattenToString()}"
+                            candidates.putIfAbsent(key, candidate)
+                        }
+                        // Stop at the nearest clickable control, enabled or not.
                         break
                     }
                     candidate = candidate.parent
