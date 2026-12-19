@@ -1119,15 +1119,20 @@ class BdvAccessibilityService : AccessibilityService() {
                                         }
                                         if (divisas.size == 1 &&
                                             !lastClickedTarget.equals("Divisas", ignoreCase = true)) {
-                                            // OCR may locate Divisas, but it never taps Compra:
-                                            // OCR cannot determine whether the bank has enabled that option.
+                                            // First navigation step is always Divisas.
                                             dispatchOcrTap(divisas.first().boundingBox, "Divisas", bitmap.width, bitmap.height)
+                                        } else if (lastClickedTarget.equals("Divisas", ignoreCase = true) &&
+                                            compra.size == 1) {
+                                            // Divisas was already tapped and OCR now sees exactly one
+                                            // visible Compra entry. This is a navigation-menu action,
+                                            // not a purchase confirmation. Tap its actual OCR bounds;
+                                            // never infer enabled/disabled state from text color.
+                                            dispatchOcrTap(compra.first().boundingBox, "Compra", bitmap.width, bitmap.height)
                                         } else if (divisas.size == 1 &&
                                             lastClickedTarget.equals("Divisas", ignoreCase = true) &&
                                             compra.isEmpty()) {
-                                            // Android accepted the first gesture, but the BDV menu did not advance.
-                                            // Retry the visible Divisas target instead of treating gesture acceptance
-                                            // as proof that navigation succeeded.
+                                            // The menu did not advance yet. Retry Divisas only while
+                                            // Compra is not visible; never tap the same menu blindly.
                                             dispatchOcrTap(divisas.first().boundingBox, "Divisas", bitmap.width, bitmap.height)
                                         } else if (divisas.isEmpty() && compra.isEmpty()) {
                                             lastOcrTapTarget = ""
