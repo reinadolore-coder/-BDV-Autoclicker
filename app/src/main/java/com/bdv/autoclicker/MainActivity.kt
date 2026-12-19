@@ -379,6 +379,8 @@ class MainActivity : Activity() {
         getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
             .remove("limit_text")
             .remove("limit_usd")
+            .remove("visible_balance_ves")
+            .remove("visible_balance_usd")
             .putLong("session_token", getSharedPreferences("bdv_state", MODE_PRIVATE).getLong("session_token", 0L) + 1L)
             .putBoolean("probe_submitted", false)
             .putBoolean("automation_active", false)
