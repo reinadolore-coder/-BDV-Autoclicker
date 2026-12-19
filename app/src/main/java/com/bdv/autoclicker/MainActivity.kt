@@ -253,10 +253,6 @@ class MainActivity : Activity() {
             formChoiceCard.addView(row, fullWidth())
             formChoiceCard.addView(space(5))
         }
-        choiceRow("Origen de los fondos", "funds_origin", listOf(\n            "Selecciona una opción", "Ahorro", "Ahorros", "Remesas", "Otros"\n        ))
-        choiceRow("Destino de los fondos", "funds_destination", listOf(
-            "Selecciona una opción", "Honorarios Profesionales", "Pago de Servicios", "Ahorro", "Inventario", "Cancelación de préstamos"
-        ))
         choiceRow("Actividad económica", "economic_activity", listOf(
             "Selecciona una opción", "Información y comunicación", "Actividades inmobiliarias",
             "Actividades financieras y de seguros", "Comercio al por mayor y al por menor"
