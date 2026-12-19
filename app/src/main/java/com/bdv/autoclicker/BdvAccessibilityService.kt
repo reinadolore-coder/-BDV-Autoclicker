@@ -970,10 +970,10 @@ class BdvAccessibilityService : AccessibilityService() {
         compraEnableWatchActive = true
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         var attempts = 0
-        val maxAttempts = 12
+        val maxAttempts = 20
         val menuLabels = linkedSetOf<String>()
 
-        fun retryOrRestart(root: AccessibilityNodeInfo) {
+        fun retryOrRestart(root: AccessibilityNodeInfo, retry: () -> Unit) {
             if (attempts >= maxAttempts) {
                 val closed = clickUniqueExactLabel(root, "Divisas")
                 prefs.edit().putString(
@@ -996,12 +996,11 @@ class BdvAccessibilityService : AccessibilityService() {
                     }
                 }, 700L)
             } else {
-                mainHandler.postDelayed({ inspect() }, 500L)
+                mainHandler.postDelayed({ retry() }, 500L)
             }
         }
 
-        lateinit var inspect: () -> Unit
-        inspect = {
+        fun inspect() {
             if (!prefs.getBoolean("automation_active", false) ||
                 !lastClickedTarget.equals("Divisas", ignoreCase = true)) {
                 compraEnableWatchActive = false
@@ -1012,6 +1011,7 @@ class BdvAccessibilityService : AccessibilityService() {
                 compraEnableWatchActive = false
                 return
             }
+            attempts++
 
             val matches = mutableListOf<AccessibilityNodeInfo>()
             menuLabels.clear()
@@ -1073,7 +1073,6 @@ class BdvAccessibilityService : AccessibilityService() {
 
             val expandedMenu = menuLabels.contains("venta") && menuLabels.contains("retiro")
             if (expandedMenu && unique.size == 1) {
-                attempts++
                 val labelNode = unique.first()
                 val bounds = android.graphics.Rect()
                 labelNode.getBoundsInScreen(bounds)
@@ -1117,7 +1116,7 @@ class BdvAccessibilityService : AccessibilityService() {
                             "last_service_status",
                             "Compra deshabilitada por BDV; reintento $attempts/$maxAttempts en 0,5 s."
                         ).apply()
-                        retryOrRestart(root)
+                        retryOrRestart(root) { inspect() }
                         return
                     }
 
@@ -1138,7 +1137,7 @@ class BdvAccessibilityService : AccessibilityService() {
                         }
                         override fun onCancelled(gestureDescription: GestureDescription?) {
                             prefs.edit().putString("last_service_status", "Compra: ACTION_CLICK=false; gesto por coordenadas cancelado.").apply()
-                            retryOrRestart(root)
+                            retryOrRestart(root) { inspect() }
                         }
                     }, mainHandler)
                     prefs.edit().putString(
@@ -1146,7 +1145,7 @@ class BdvAccessibilityService : AccessibilityService() {
                         "Compra: ACTION_CLICK=false; dispatchGesture aceptado=$accepted."
                     ).apply()
                     if (accepted) return
-                    retryOrRestart(root)
+                    retryOrRestart(root) { inspect() }
                     return
                 }
             }
@@ -1161,7 +1160,7 @@ class BdvAccessibilityService : AccessibilityService() {
                 "last_service_status",
                 "Esperando submenú Divisas con Compra/Venta/Retiro; revisión en 0,5 s."
             ).apply()
-            retryOrRestart(root)
+            retryOrRestart(root) { inspect() }
         }
         mainHandler.post { inspect() }
     }
