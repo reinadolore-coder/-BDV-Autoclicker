@@ -70,6 +70,8 @@ class BdvAccessibilityService : AccessibilityService() {
     private var lastSessionToken = 0L
     private var lastCompraGestureAt = 0L
     private var lastDivisasGestureAt = 0L
+    private var heartbeatActive = false
+    private var lastBdvPackage = ""
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainExecutor = Executor { command -> mainHandler.post(command) }
     private val textRecognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
@@ -107,6 +109,7 @@ class BdvAccessibilityService : AccessibilityService() {
                         else "Automatización pausada desde el botón flotante."
                     ).apply()
                 updateFloatingButton()
+                if (activate) startHeartbeat()
                 if (activate) {
                     mainHandler.post {
                         val activeRoot = rootInActiveWindow
@@ -351,6 +354,8 @@ class BdvAccessibilityService : AccessibilityService() {
         // El overlay es del propio AccessibilityService y no requiere permiso genérico de superposición.
         showFloatingStartButton()
         updateFloatingButton()
+        lastBdvPackage = packageName
+        if (prefs.getBoolean("automation_active", false)) startHeartbeat()
 
         // La lectura de saldos BDV debe funcionar también con el bot pausado.
         // START controla los clics, no la observación de la pantalla del banco.
@@ -1287,6 +1292,120 @@ class BdvAccessibilityService : AccessibilityService() {
             retryOrRestart(root) { inspect() }
         }
         mainHandler.post { inspect() }
+    }
+
+
+    /**
+     * Latido continuo del autoclic. Mientras START esté activo, cada 0,7 s mira
+     * la pantalla de BDV y:
+     *  - si el submenú Divisas (Compra/Venta/Retiro) está abierto, toca Compra
+     *    cada 1 s, esté gris o blanca (un toque sobre gris no hace nada, y en
+     *    cuanto BDV la vuelve a habilitar el siguiente toque entra);
+     *  - si el submenú está cerrado, toca la pestaña Divisas de la barra
+     *    inferior (como máximo cada 3 s) para volver a abrirlo;
+     *  - si aparece el formulario de compra, deja de navegar para que el resto
+     *    del bot llene el monto.
+     * No se detiene por sí solo: solo PAUSAR BOT lo apaga.
+     */
+    private fun startHeartbeat() {
+        if (heartbeatActive) return
+        heartbeatActive = true
+        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        fun tick() {
+            if (!prefs.getBoolean("automation_active", false)) {
+                heartbeatActive = false
+                return
+            }
+            try { heartbeatStep(prefs) } catch (_: Exception) { }
+            mainHandler.postDelayed({ tick() }, 700L)
+        }
+        mainHandler.post { tick() }
+    }
+
+    private fun sendTap(x: Float, y: Float): Boolean {
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
+            .build()
+        return dispatchGesture(gesture, null, null)
+    }
+
+    private fun heartbeatStep(prefs: android.content.SharedPreferences) {
+        val power = getSystemService(POWER_SERVICE) as PowerManager
+        val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+        if (!power.isInteractive || keyguard.isKeyguardLocked) return
+        val expected = prefs.getString("bdv_package", "").orEmpty().ifBlank { lastBdvPackage }
+        if (expected.isBlank()) return
+        val root = rootInActiveWindow ?: return
+        if (root.packageName?.toString() != expected) return
+
+        data class Item(val text: String, val rect: android.graphics.Rect)
+        val items = mutableListOf<Item>()
+        fun walk(n: AccessibilityNodeInfo?) {
+            if (n == null || items.size > 400) return
+            if (!n.isEditable && n.isVisibleToUser) {
+                val r = android.graphics.Rect()
+                n.getBoundsInScreen(r)
+                n.text?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { items.add(Item(it, r)) }
+                n.contentDescription?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { items.add(Item(it, r)) }
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i))
+        }
+        walk(root)
+        val lower = items.map { it.text.lowercase(Locale.ROOT).trimEnd(':').trim() }
+        val joined = lower.joinToString(" ")
+
+        val formVisible = lower.any {
+            it == "monto" || it == "cuenta a debitar" || it == "cuenta destino" ||
+                it == "destino de los fondos" || it.startsWith("monto máximo") ||
+                it.matches(Regex("""monto\s*\(usd\)"""))
+        }
+        if (formVisible) return
+        val blocked = listOf(
+            "huella", "biométr", "biometric", "comprobante", "error inesperado",
+            "límite de tu compra diaria", "limite de tu compra diaria", "realizando operación",
+            "realizando operacion"
+        ).any { joined.contains(it) }
+        if (blocked) return
+
+        val display = Point()
+        @Suppress("DEPRECATION")
+        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealSize(display)
+        if (display.y <= 0) return
+        val now = System.currentTimeMillis()
+        val submenuOpen = lower.contains("venta") && lower.contains("retiro")
+
+        if (submenuOpen) {
+            val compra = items.filter {
+                isCompraLabel(it.text) && !it.rect.isEmpty &&
+                    it.rect.centerY() >= (display.y * 0.40f).toInt() &&
+                    it.rect.centerY() <= (display.y * 0.95f).toInt()
+            }.distinctBy { it.rect.flattenToString() }
+            if (compra.size == 1 && now - lastCompraGestureAt >= 1000L) {
+                lastCompraGestureAt = now
+                val r = compra.first().rect
+                if (sendTap(r.exactCenterX(), r.exactCenterY())) {
+                    lastClickedTarget = "Divisas"
+                    prefs.edit().putString("last_service_status", "Autoclic: tocando Compra.").apply()
+                }
+            }
+            return
+        }
+
+        val divisas = items.filter {
+            it.text.equals("Divisas", true) && !it.rect.isEmpty &&
+                it.rect.centerY() >= (display.y * 0.88f).toInt()
+        }.distinctBy { it.rect.flattenToString() }
+        if (divisas.size == 1 && now - lastDivisasGestureAt >= 3000L) {
+            lastDivisasGestureAt = now
+            val r = divisas.first().rect
+            if (sendTap(r.exactCenterX(), r.exactCenterY())) {
+                lastClickedTarget = "Divisas"
+                lastActionKey = ""
+                lastActionScreenSignature = ""
+                prefs.edit().putString("last_service_status", "Autoclic: abriendo Divisas.").apply()
+            }
+        }
     }
 
     private fun startContinueRetry(expectedPackage: String) {
