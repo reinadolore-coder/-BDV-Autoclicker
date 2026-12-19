@@ -515,8 +515,9 @@ class BdvAccessibilityService : AccessibilityService() {
         // A disabled button remains eligible on the next content-change event.
         if (!unexpectedError && !mechanismClosed) {
             val hasDivisas = labels.any { it.trim().equals("Divisas", ignoreCase = true) }
-            val compraLabel = labels.firstOrNull { isCompraLabel(it) }
-            val hasCompra = compraLabel != null
+            // Compra navigation is handled only by the bottom-strip watcher/OCR.
+            // Do not choose a generic "Compra" label from transaction content.
+            val hasCompra = labels.any { isCompraLabel(it) }
             val isPurchaseFormScreen = labels.any {
                 val label = it.trim().trimEnd(':')
                 label.equals("Cuenta a debitar", true) ||
@@ -538,8 +539,8 @@ class BdvAccessibilityService : AccessibilityService() {
                 // exposes the word Compra elsewhere on the page. Only after the
                 // Divisas tap has been dispatched may Compra be selected.
                 hasDivisas && !lastClickedTarget.equals("Divisas", ignoreCase = true) -> "Divisas"
-                // The Divisas menu is now open: select Compra on the next event.
-                lastClickedTarget.equals("Divisas", ignoreCase = true) && hasCompra -> compraLabel
+                // Compra is deliberately excluded from this generic label path.
+                // Only the dedicated bottom-navigation watcher may tap it.
                 // Never skip Divisas just because Android exposes only Compra.
                 // Wait for OCR to confirm Divisas and dispatch its tap first.
                 // Never auto-press a generic Continue control: on an unknown
@@ -733,7 +734,19 @@ class BdvAccessibilityService : AccessibilityService() {
                 if (!node.isEditable && node.isVisibleToUser) {
                     val text = node.text?.toString()?.trim().orEmpty()
                     val desc = node.contentDescription?.toString()?.trim().orEmpty()
-                    if (isCompraLabel(text) || isCompraLabel(desc)) matches.add(node)
+                    if (isCompraLabel(text) || isCompraLabel(desc)) {
+                        val bounds = android.graphics.Rect()
+                        node.getBoundsInScreen(bounds)
+                        val display = Point()
+                        @Suppress("DEPRECATION")
+                        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealSize(display)
+                        // Compra is allowed only in the bottom navigation strip.
+                        // Transaction/history rows elsewhere on the page are ignored.
+                        if (!bounds.isEmpty && display.y > 0 &&
+                            bounds.centerY() >= (display.y * 0.72f).toInt()) {
+                            matches.add(node)
+                        }
+                    }
                 }
                 for (i in 0 until node.childCount) find(node.getChild(i))
             }
@@ -1115,7 +1128,12 @@ class BdvAccessibilityService : AccessibilityService() {
                                         }
                                         val compra = lines.filter {
                                             val line = normalizedNavigationLabel(it.text)
-                                            line == "compra" || line == "compra de divisas"
+                                            val box = it.boundingBox
+                                            line == "compra" || line == "compra de divisas" &&
+                                                box != null && box.centerY() >= (bitmap.height * 0.72f).toInt()
+                                        }.filter { line ->
+                                            val box = line.boundingBox
+                                            box != null && box.centerY() >= (bitmap.height * 0.72f).toInt()
                                         }
                                         if (divisas.size == 1 &&
                                             !lastClickedTarget.equals("Divisas", ignoreCase = true)) {
