@@ -45,22 +45,23 @@ class MainActivity : Activity() {
     private val fmt = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
     private val rateEndpoint = "https://bcv.today/api/v1/rate.json"
 
-    private val navy = Color.rgb(35, 75, 160)
-    private val blue = Color.rgb(35, 91, 190)
-    private val cyan = Color.rgb(35, 91, 190)
-    private val ink = Color.rgb(31, 41, 55)
-    private val muted = Color.rgb(100, 116, 139)
-    private val pale = Color.rgb(244, 247, 251)
-    private val cardBlue = Color.WHITE
-    private val fieldBlue = Color.rgb(255, 255, 255)
-    private val fieldText = Color.rgb(31, 41, 55)
+    private val navy = Color.rgb(6, 20, 44)       // #06142C
+    private val blue = Color.rgb(10, 61, 143)      // #0A3D8F
+    private val cyan = Color.rgb(14, 99, 201)      // #0E63C9
+    private val ink = Color.WHITE
+    private val muted = Color.rgb(190, 207, 231)
+    private val pale = Color.rgb(6, 20, 44)        // #06142C
+    private val cardBlue = Color.rgb(11, 34, 74)   // #0B224A
+    private val fieldBlue = Color.rgb(7, 27, 59)
+    private val fieldText = Color.WHITE
     private val green = Color.rgb(118, 220, 164)
+    private val amber = Color.rgb(184, 115, 20)    // #B87314
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.rgb(244, 247, 251)
-        window.navigationBarColor = Color.rgb(244, 247, 251)
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        window.statusBarColor = navy
+        window.navigationBarColor = navy
+        window.decorView.systemUiVisibility = 0
 
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -69,7 +70,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setPadding(dp(10), dp(14), dp(10), dp(7))
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -77,14 +78,14 @@ class MainActivity : Activity() {
 
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = rounded(intArrayOf(Color.rgb(35, 75, 160), Color.rgb(49, 103, 196)), 18)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = rounded(intArrayOf(Color.rgb(10, 61, 143), Color.rgb(14, 99, 201)), 18)
         }
-        hero.addView(text("BDV  •  ASISTENTE", 12f, Color.rgb(219, 231, 255), true))
+        hero.addView(text("BDV  •  ASISTENTE", 12f, Color.WHITE, true))
         hero.addView(text("Compra de divisas", 20f, Color.WHITE, true).apply {
             setPadding(0, dp(4), 0, dp(2))
         })
-        hero.addView(text("Configura el monto y tus cuentas.", 12f, Color.rgb(239, 244, 255), false))
+        hero.addView(text("Configura el monto y tus cuentas.", 12f, Color.WHITE, false))
         content.addView(hero, fullWidth())
 
         content.addView(space(2))
@@ -98,15 +99,15 @@ class MainActivity : Activity() {
             setHintTextColor(Color.rgb(190, 205, 220))
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setSingleLine(true)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 12, Color.rgb(210, 218, 230))
+            setPadding(dp(9), dp(5), dp(9), dp(5))
+            background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, Color.rgb(46, 95, 163))
         }
         rateCard.addView(bcvRate, fullWidth())
         rateStatus = text("Consultando la tasa vigente…", 12f, muted, false).apply {
             setPadding(0, dp(5), 0, dp(2))
         }
         rateCard.addView(rateStatus)
-        rateCard.addView(actionButton("Actualizar tasa", navy) { fetchBcvRate() }, fullWidth())
+        rateCard.addView(actionButton("Actualizar tasa", amber) { fetchBcvRate() }, fullWidth())
         content.addView(rateCard, fullWidth())
 
         content.addView(space(3))
@@ -143,7 +144,7 @@ class MainActivity : Activity() {
         commissionCheckBox = CheckBox(this).apply {
             text = "Incluir comisión del 0,5 %"
             textSize = 12f
-            setTextColor(ink)
+            setTextColor(Color.WHITE)
             isChecked = getSharedPreferences("bdv_state", MODE_PRIVATE)
                 .getBoolean("commission_enabled", false)
             setOnCheckedChangeListener { _, checked ->
@@ -171,7 +172,7 @@ class MainActivity : Activity() {
             hint = "Saldo Cuenta Corriente (01020097)"
             setSingleLine(true)
             textSize = 13f
-            setTextColor(ink)
+            setTextColor(Color.WHITE)
             setPadding(dp(9), dp(6), dp(9), dp(6))
             background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 12, Color.rgb(210, 218, 230))
             setText(accountPrefs.getString("origin_account_match", "Saldo Cuenta Corriente (01020097)").orEmpty().ifBlank { "Saldo Cuenta Corriente (01020097)" })
@@ -191,7 +192,7 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             setHintTextColor(Color.rgb(190, 205, 220))
             setPadding(dp(10), dp(7), dp(10), dp(7))
-            background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, Color.rgb(65, 104, 137))
+            background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, Color.rgb(46, 95, 163))
             setText(accountPrefs.getString("destination_account_match", "Saldo Cuenta USD (01021605)").orEmpty().ifBlank { "Saldo Cuenta USD (01021605)" })
         }
         destinationAccount.addTextChangedListener(object : TextWatcher {
@@ -210,7 +211,7 @@ class MainActivity : Activity() {
         val formChoiceCard = card()
         formChoiceCard.addView(sectionTitle("DATOS DEL FORMULARIO", "Se aplicarán después de las huellas."))
         fun choiceRow(title: String, key: String, options: List<String>) {
-            formChoiceCard.addView(text(title, 12f, ink, true))
+            formChoiceCard.addView(text(title, 12f, Color.WHITE, true))
             val spinner = android.widget.Spinner(this).apply {
                 adapter = android.widget.ArrayAdapter(
                     this@MainActivity,
@@ -257,25 +258,25 @@ class MainActivity : Activity() {
         val totalCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(6), dp(4), dp(6), dp(4))
-            background = rounded(intArrayOf(Color.rgb(232, 240, 255), Color.rgb(232, 240, 255)), 16, Color.rgb(196, 213, 242))
+            background = rounded(intArrayOf(Color.rgb(11, 34, 74), Color.rgb(11, 34, 74)), 16, Color.rgb(184, 115, 20))
         }
-        totalCard.addView(text("TOTAL ESTIMADO", 12f, Color.rgb(35, 75, 160), true))
+        totalCard.addView(text("TOTAL ESTIMADO", 12f, Color.rgb(255, 190, 92), true))
         result = text("Actualiza la tasa y calcula el monto.", 16f, ink, true).apply {
             setPadding(0, dp(3), 0, dp(4))
         }
         totalCard.addView(result)
-        totalCard.addView(text("Importe estimado en bolívares.", 10f, Color.rgb(100, 116, 139), false))
+        totalCard.addView(text("Importe estimado en bolívares.", 10f, muted, false))
         content.addView(totalCard, fullWidth())
         content.addView(space(5))
         val quickActions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val updateLimitButton = actionButton("Actualizar límite", navy) {
+        val updateLimitButton = actionButton("Actualizar límite", blue) {
             readDetectedLimit()
             calculateTotal()
         }
-        calculateButton = actionButton("Calcular total", navy) {
+        calculateButton = actionButton("Calcular total", blue) {
             readDetectedLimit()
             calculateTotal()
         }
@@ -316,7 +317,7 @@ class MainActivity : Activity() {
                 launchBdv()
             }
         }
-        automationStatus = text("Estado del bot: esperando START.", 12f, blue, true).apply {
+        automationStatus = text("Estado del bot: esperando START.", 12f, Color.rgb(255, 190, 92), true).apply {
             setPadding(dp(4), dp(6), dp(4), dp(6))
         }
 
@@ -332,8 +333,8 @@ class MainActivity : Activity() {
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(5), dp(10), dp(7))
-            background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 0, Color.rgb(225, 231, 239))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = rounded(intArrayOf(Color.rgb(11, 34, 74), Color.rgb(11, 34, 74)), 0, Color.rgb(46, 95, 163))
         }
         bottomBar.addView(automationStatus, fullWidth())
         bottomBar.addView(startButton, fullWidth())
@@ -346,7 +347,7 @@ class MainActivity : Activity() {
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(10), dp(7), dp(10), dp(7))
-        background = rounded(intArrayOf(cardBlue, cardBlue), 16, Color.rgb(225, 231, 239))
+        background = rounded(intArrayOf(cardBlue, cardBlue), 16, Color.rgb(46, 95, 163))
     }
 
     private fun sectionTitle(title: String, subtitle: String): View {
@@ -354,7 +355,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, dp(4))
         }
-        wrap.addView(text(title, 12f, Color.rgb(35, 75, 160), true))
+        wrap.addView(text(title, 12f, Color.rgb(255, 190, 92), true))
         wrap.addView(text(subtitle, 10f, Color.rgb(100, 116, 139), false).apply { setPadding(0, dp(3), 0, 0) })
         return wrap
     }
