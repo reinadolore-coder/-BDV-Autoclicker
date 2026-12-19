@@ -42,6 +42,8 @@ class BdvAccessibilityService : AccessibilityService() {
     companion object {
         /** false = solo el latido continuo navega Divisas → Compra. */
         private const val LEGACY_NAVIGATION = false
+        // El formulario completo lo maneja formStep() desde el latido continuo.
+        private const val FORM_STEP = true
     }
     private var heartbeatCycles = 0
     private var lastNoticeTapAt = 0L
@@ -61,6 +63,10 @@ class BdvAccessibilityService : AccessibilityService() {
     private var pendingAccountKind: String? = null
     private var pendingFormChoiceKey: String? = null
     private var pendingFormChoiceAt = 0L
+    private var lastFormActionAt = 0L
+    private var formAccountPendingAt = 0L
+    private var amountFormatAttempt = 0
+    private var bothAccountsSeenAt = 0L
     private var lastChoiceScrollAt = 0L
     private var choiceScrollBackward = false
     private val completedFormChoices = mutableSetOf<String>()
@@ -776,21 +782,10 @@ class BdvAccessibilityService : AccessibilityService() {
             return
         }
         if (unexpectedError) {
-            lastClickedTarget = ""
-            continueRetryLoopActive = false
+            // Nunca detener el bot por un error de BDV: el latido cierra el
+            // aviso y vuelve a tocar Continuar (solo "Mecanismo cerrado" reinicia).
             unexpectedErrorActive = true
-            prefs.edit()
-                .putBoolean("automation_active", false)
-                .putString(
-                    "last_service_status",
-                    "Bot pausado por seguridad: BDV mostró un error inesperado. Revisa el aviso y pulsa START manualmente cuando la pantalla esté clara."
-                ).apply()
-            updateFloatingButton()
-            Toast.makeText(
-                this,
-                "Bot pausado por seguridad: revisa el error de BDV.",
-                Toast.LENGTH_LONG
-            ).show()
+            prefs.edit().putString("last_service_status", "BDV mostró un error; el bot lo cierra y sigue con Continuar.").apply()
             return
         } else if (unexpectedErrorActive) {
             unexpectedErrorActive = false
@@ -799,7 +794,7 @@ class BdvAccessibilityService : AccessibilityService() {
         // Account selection is semantic: infer the required currency from the
         // selector label, open that selector, then choose only one visible option
         // whose account type clearly matches. No account number is hardcoded.
-        if (!unexpectedError && !mechanismClosed) {
+        if (!FORM_STEP && !unexpectedError && !mechanismClosed) {
             val originSelector = listOf("Cuenta a debitar", "Cuenta de origen", "Cuenta origen", "Cuenta en bolívares a debitar", "Cuenta en bolivares a debitar")
                 .firstOrNull { wanted -> labels.any { it.trim().trimEnd(':').equals(wanted, ignoreCase = true) } }
             val destinationSelector = listOf("Cuenta destino", "Cuenta de destino", "Cuenta en dólares de destino", "Cuenta en dolares de destino")
@@ -856,7 +851,7 @@ class BdvAccessibilityService : AccessibilityService() {
         // Completa únicamente listas cuyos valores exactos fueron escritos
         // por la persona en la configuración. Nunca elige una actividad o destino
         // económico por inferencia ni avanza a la confirmación final.
-        if (!unexpectedError && !mechanismClosed) {
+        if (!FORM_STEP && !unexpectedError && !mechanismClosed) {
             val configuredChoices = listOf(
                 "funds_destination" to listOf("Destino de los fondos", "Destino de fondos"),
                 "economic_activity" to listOf(
@@ -1071,7 +1066,7 @@ class BdvAccessibilityService : AccessibilityService() {
         // Account selection and amount entry can be separate BDV screens.
         // Require a uniquely labelled numeric amount field plus exact Continue.
         val hasContinue = labels.any { it.trim().trimEnd(':').equals("Continuar", true) }
-        if (amountLabelVisible && hasContinue && amountField != null && targetForThisForm != null) {
+        if (!FORM_STEP && amountLabelVisible && hasContinue && amountField != null && targetForThisForm != null) {
             val targetText = BigDecimal.valueOf(targetForThisForm)
                 .stripTrailingZeros().toPlainString()
             val inputClass = amountField.inputType and InputType.TYPE_MASK_CLASS
@@ -1143,6 +1138,7 @@ class BdvAccessibilityService : AccessibilityService() {
             .putBoolean("limit_retry_pending", false)
             .putBoolean("limit_back_sent", false)
             .putBoolean("final_amount_submitted", false)
+            .putBoolean("final_continue_sent", false)
             .putBoolean("origin_account_selected", false)
             .putBoolean("destination_account_selected", false)
             .putBoolean("new_limit_required", true)
@@ -1407,6 +1403,314 @@ class BdvAccessibilityService : AccessibilityService() {
         mainHandler.post { tick() }
     }
 
+    private fun plainText(v: String): String =
+        java.text.Normalizer.normalize(v.trim().trimEnd(':').lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+            .replace(Regex("""\p{Mn}+"""), "").replace(Regex("""\s+"""), " ").trim()
+
+    private fun parseBdvNumber(raw: String): Double? {
+        val r = raw.trim().trimEnd('.', ',')
+        val n = when {
+            r.contains(',') && r.contains('.') ->
+                if (r.lastIndexOf(',') > r.lastIndexOf('.')) r.replace(".", "").replace(',', '.') else r.replace(",", "")
+            r.contains(',') -> r.replace(',', '.')
+            Regex("""^\d{1,3}(\.\d{3})+$""").matches(r) -> r.replace(".", "")
+            else -> r
+        }
+        return n.toDoubleOrNull()
+    }
+
+    private val FUNDS_OPTIONS = listOf(
+        "Materia prima", "Sueldos y Salarios", "Pago de Proveedores", "Cancelación de préstamos",
+        "Ahorro", "Inventario", "Pago de Servicios", "Honorarios Profesionales",
+        "Posición propia del Banco", "Capital de trabajo", "Mobiliario y equipos", "Otros"
+    )
+    private val ACTIVITY_OPTIONS = listOf(
+        "Agricultura, Silvicultura y pesca", "Explotación de minas y canteras", "Industrias Manufactureras",
+        "Suministro de electricidad, gas, vapor y aire acondicionado",
+        "Suministro de agua; alcantarillado, gestión de desechos y actividades de saneamiento",
+        "Construcción",
+        "Comercio al por mayor y al por menor; reparación de los vehículos de motor y de las motocicletas",
+        "Transporte y almacenamiento", "Alojamiento y servicios de comida", "Información y comunicación",
+        "Actividades financieras y de seguros", "Actividades inmobiliarias",
+        "Actividades profesionales, científicas y técnicas", "Actividades administrativas y servicios de apoyo",
+        "Administración pública y defensa; planes de seguridad social de afiliación obligatoria",
+        "Enseñanza", "Servicios sociales y relacionados con la Salud humana",
+        "Artes, entretenimiento y recreación", "Otras actividades de servicio",
+        "Actividades de los hogares en calidad de empleadores, actividades indiferenciadas de producción de bienes y servicios de los hogares para uso propio",
+        "Actividades de organizaciones y órganos extraterritoriales",
+        "No aplica (Únicamente para clientes Personas Naturales)"
+    )
+
+    /**
+     * Llena el formulario de Compra de divisas completo, paso a paso, desde el
+     * latido continuo (cada 0,5 s). Nunca se detiene por errores de BDV:
+     *  1. "Mecanismo cerrado": reinicia el ciclo (Divisas → Compra) para la
+     *     siguiente apertura.
+     *  2. Error interno / inesperado: cierra el aviso y vuelve a tocar Continuar.
+     *  3. Pantalla de cuentas: elige la cuenta en bolívares (a debitar) y la de
+     *     dólares (destino), coloca el monto y toca Continuar.
+     *  4. Pantalla de destino/actividad: si el máximo de BDV es menor que el
+     *     monto enviado, toca Limpiar y repite con el máximo; si no, elige el
+     *     destino y la actividad guardados en la app y toca Continuar.
+     */
+    private fun formStep(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences) {
+        val now = System.currentTimeMillis()
+        if (now - lastFormActionAt < 900L) return
+        data class L(val text: String, val plain: String, val rect: android.graphics.Rect)
+        val ls = mutableListOf<L>()
+        fun walk(n: AccessibilityNodeInfo?) {
+            if (n == null || ls.size > 400) return
+            if (!n.isEditable && n.isVisibleToUser) {
+                val r = android.graphics.Rect()
+                n.getBoundsInScreen(r)
+                listOf(n.text?.toString(), n.contentDescription?.toString()).forEach { t ->
+                    if (!t.isNullOrBlank()) ls.add(L(t.trim(), plainText(t), r))
+                }
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i))
+        }
+        walk(root)
+        val joined = ls.joinToString(" ") { it.plain }
+        fun status(msg: String) { prefs.edit().putString("last_service_status", msg).apply() }
+        fun tapRect(r: android.graphics.Rect, below: Boolean = false): Boolean {
+            if (r.isEmpty) return false
+            val y = if (below) r.bottom + r.height().toFloat() else r.exactCenterY()
+            return sendTap(r.exactCenterX(), y)
+        }
+        fun tapLabel(vararg names: String): Boolean {
+            val wanted = names.map { plainText(it) }
+            val hits = ls.filter { it.plain in wanted && !it.rect.isEmpty }.distinctBy { it.rect.flattenToString() }
+            val hit = hits.lastOrNull() ?: return false
+            return tapRect(hit.rect)
+        }
+        fun openSelector(sel: L): Boolean =
+            clickUniqueExactLabel(root, sel.text) || tapRect(sel.rect, below = true)
+
+        // 1. Mecanismo cerrado: única condición que reinicia el ciclo.
+        if (joined.contains("mecanismo cerrado")) {
+            if (!restartPending) {
+                restartPending = true
+                flowResetForNewLimit(prefs)
+                completedFormChoices.clear()
+                Toast.makeText(this, "Mecanismo cerrado. Reiniciando ciclo para la siguiente apertura.", Toast.LENGTH_LONG).show()
+            }
+            tapLabel("Aceptar", "OK", "Entendido", "Cerrar")
+            status("Mecanismo cerrado: reiniciando Divisas → Compra.")
+            lastFormActionAt = now
+            return
+        }
+        restartPending = false
+
+        // 2. Error interno / inesperado: cerrar el aviso y seguir.
+        val errorShown = listOf("error inesperado", "error interno", "ocurrio un error", "intente nuevamente", "intenta nuevamente")
+            .any { joined.contains(it) }
+        if (errorShown && tapLabel("Aceptar", "OK", "Entendido", "Cerrar")) {
+            status("BDV mostró un error; aviso cerrado. Sigo tocando Continuar.")
+            lastFormActionAt = now
+            return
+        }
+
+        // Máximo por operación que muestra BDV en esta apertura.
+        val limitMatch = Regex("""monto maximo[^0-9]{0,120}([0-9][0-9.,]*)""").find(joined)
+        val limit = limitMatch?.let { parseBdvNumber(it.groupValues[1]) }?.takeIf { it > 0 }
+        if (limit != null) {
+            prefs.edit().putString("limit_usd", limit.toString())
+                .putString("limit_text", limitMatch!!.groupValues[1]).apply()
+        }
+
+        val form3 = joined.contains("destino de los fondos") || joined.contains("actividad economica") ||
+            joined.contains("actividades economicas")
+        if (form3) {
+            val submitted = prefs.getString("last_probe_amount_usd", null)?.toDoubleOrNull()
+            if (limit != null && submitted != null && submitted > limit + 0.001) {
+                if (tapLabel("Limpiar")) {
+                    prefs.edit().remove("last_probe_amount_usd").apply()
+                    amountFormatAttempt = 0
+                    completedFormChoices.clear()
+                    status("BDV permite máximo $limit USD y se pidió $submitted. Limpiando para colocar $limit USD.")
+                }
+                lastFormActionAt = now
+                return
+            }
+            val fields = listOf(
+                Triple("funds_destination", listOf("Destino de los fondos", "Destino de fondos"), FUNDS_OPTIONS),
+                Triple("economic_activity", listOf("Actividad Economica", "Actividades económicas", "Actividad económica"), ACTIVITY_OPTIONS)
+            )
+            for ((key, selectors, options) in fields) {
+                val name = if (key == "funds_destination") "Destino de los fondos" else "Actividad económica"
+                val wantedRaw = prefs.getString(key, "").orEmpty()
+                if (wantedRaw.isBlank()) {
+                    status("Elige $name en la pantalla principal de la app.")
+                    lastFormActionAt = now
+                    return
+                }
+                val w = plainText(wantedRaw)
+                fun same(p: String, o: String): Boolean {
+                    val pt = p.trimEnd('.', '…', ';', ' ')
+                    return p == o || (o.length >= 15 && pt.length >= 15 && (o.startsWith(pt) || pt.startsWith(o)))
+                }
+                val optPlain = options.map { plainText(it) }
+                val visibleOptions = ls.filter { l -> optPlain.any { same(l.plain, it) } }
+                    .distinctBy { it.plain }.size
+                if (visibleOptions >= 3) {
+                    // La lista está abierta.
+                    val target = ls.filter { same(it.plain, w) && !it.rect.isEmpty }.lastOrNull()
+                    if (target != null) {
+                        tapRect(target.rect)
+                        completedFormChoices.add(key)
+                        pendingFormChoiceKey = null
+                        status("$name: $wantedRaw seleccionado.")
+                    } else {
+                        var scroller: AccessibilityNodeInfo? = null
+                        fun findScroll(n: AccessibilityNodeInfo?) {
+                            if (n == null || scroller != null) return
+                            if (n.isScrollable && n.isVisibleToUser) { scroller = n; return }
+                            for (i in 0 until n.childCount) findScroll(n.getChild(i))
+                        }
+                        findScroll(root)
+                        val sc = scroller
+                        if (sc != null) {
+                            if (!choiceScrollBackward) {
+                                if (!sc.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) choiceScrollBackward = true
+                            } else if (!sc.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
+                                choiceScrollBackward = false
+                            }
+                        }
+                        status("Buscando $wantedRaw en la lista de $name…")
+                    }
+                    lastFormActionAt = now
+                    return
+                }
+                if (ls.any { same(it.plain, w) }) {
+                    completedFormChoices.add(key)
+                    continue
+                }
+                val sel = ls.firstOrNull { l -> selectors.any { plainText(it) == l.plain } }
+                if (sel != null) {
+                    openSelector(sel)
+                    pendingFormChoiceKey = key
+                    choiceScrollBackward = false
+                    status("Abriendo lista $name.")
+                    lastFormActionAt = now
+                    return
+                }
+            }
+            if (tapLabel("Continuar")) {
+                prefs.edit().putBoolean("final_continue_sent", true)
+                    .putLong("final_continue_at", now).apply()
+                status("Destino y Actividad listos; tocando Continuar.")
+            }
+            lastFormActionAt = now
+            return
+        }
+
+        // 3. Pantalla de cuentas y monto.
+        val originSel = ls.firstOrNull { it.plain in listOf("cuenta a debitar", "cuenta de origen", "cuenta origen") }
+        val destSel = ls.firstOrNull { it.plain in listOf("cuenta destino", "cuenta de destino") }
+        val originSelected = Regex("""saldo disponible:?\s*[0-9][0-9.,]*\s*bs""").containsMatchIn(joined)
+        val destSelected = Regex("""saldo disponible:?\s*[0-9][0-9.,]*\s*(\$|usd)""").containsMatchIn(joined)
+        val accountNumber = Regex("""\d{4}[\d*•xX ]{4,}\d{3,4}""")
+
+        val kind = pendingAccountKind
+        if (kind != null && !(if (kind == "VES") originSelected else destSelected)) {
+            var options = collectAccountOptionLabels(root, kind)
+            if (options.size != 1) {
+                val exclude = prefs.getString("selected_origin_account_label", "").orEmpty()
+                options = ls.map { it.text }.filter { accountNumber.containsMatchIn(it) }
+                    .filter { kind == "VES" || it != exclude }.distinct()
+            }
+            val pick = options.singleOrNull()
+            if (pick != null) {
+                val hit = ls.lastOrNull { it.text == pick }
+                if (hit != null && tapRect(hit.rect)) {
+                    prefs.edit().putString(
+                        if (kind == "VES") "selected_origin_account_label" else "selected_destination_account_label", pick
+                    ).apply()
+                    status(if (kind == "VES") "Cuenta en bolívares seleccionada." else "Cuenta en dólares seleccionada.")
+                    pendingAccountKind = null
+                }
+            } else if (options.size > 1) {
+                status("BDV muestra varias cuentas de esta moneda; no puedo saber cuál elegir.")
+            } else if (now - formAccountPendingAt > 3000L) {
+                pendingAccountKind = null
+            }
+            lastFormActionAt = now
+            return
+        }
+        pendingAccountKind = null
+        if (!originSelected && originSel != null) {
+            openSelector(originSel)
+            pendingAccountKind = "VES"
+            formAccountPendingAt = now
+            status("Abriendo Cuenta a debitar (bolívares).")
+            lastFormActionAt = now
+            return
+        }
+        if (!destSelected && destSel != null) {
+            openSelector(destSel)
+            pendingAccountKind = "USD"
+            formAccountPendingAt = now
+            status("Abriendo Cuenta destino (dólares).")
+            lastFormActionAt = now
+            return
+        }
+
+        // Ambas cuentas listas: colocar el monto y tocar Continuar.
+        var amountField = findUniquelyLabelledAmountField(root)
+        if (amountField == null) {
+            val editables = mutableListOf<AccessibilityNodeInfo>()
+            fun ed(n: AccessibilityNodeInfo?) {
+                if (n == null) return
+                if (n.isEditable && n.isVisibleToUser && !n.isPassword) editables.add(n)
+                for (i in 0 until n.childCount) ed(n.getChild(i))
+            }
+            ed(root)
+            amountField = editables.singleOrNull()
+        }
+        if (amountField == null) {
+            if (bothAccountsSeenAt == 0L) bothAccountsSeenAt = now
+            if (now - bothAccountsSeenAt > 2000L && tapLabel("Continuar")) {
+                status("Cuentas seleccionadas; tocando Continuar.")
+            }
+            lastFormActionAt = now
+            return
+        }
+        bothAccountsSeenAt = 0L
+        val configured = prefs.getString("target_usd", null)?.toDoubleOrNull()?.takeIf { it > 0 }
+        if (configured == null) {
+            status("Coloca el monto en USD en la pantalla principal de la app.")
+            lastFormActionAt = now
+            return
+        }
+        val knownLimit = prefs.getString("limit_usd", null)?.toDoubleOrNull()?.takeIf { it > 0 }
+        val target = if (knownLimit != null && knownLimit < configured) knownLimit else configured
+        val current = Regex("""[0-9][0-9.,]*""").find(amountField.text?.toString().orEmpty())
+            ?.value?.let { parseBdvNumber(it) }
+        if (current == null || kotlin.math.abs(current - target) > 0.001) {
+            val whole = BigDecimal.valueOf(target).stripTrailingZeros().toPlainString()
+            val cents = String.format(Locale.US, "%.2f", target)
+            val formats = listOf(whole, cents.replace('.', ','), cents.replace(".", ""))
+            val text = formats[amountFormatAttempt % formats.size]
+            amountFormatAttempt++
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
+            amountField.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            amountField.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            status("Colocando monto $text USD.")
+            lastFormActionAt = now
+            return
+        }
+        if (tapLabel("Continuar")) {
+            prefs.edit()
+                .putString("last_probe_amount_usd", target.toString())
+                .putBoolean("probe_submitted", true)
+                .apply()
+            status("Monto ${BigDecimal.valueOf(target).stripTrailingZeros().toPlainString()} USD listo; tocando Continuar.")
+        }
+        lastFormActionAt = now
+    }
+
     private fun sendTap(x: Float, y: Float): Boolean {
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
@@ -1456,13 +1760,37 @@ class BdvAccessibilityService : AccessibilityService() {
         val lower = items.map { it.text.lowercase(Locale.ROOT).trimEnd(':').trim() }
         val joined = lower.joinToString(" ")
 
+        // Compra terminada: detener para no comprar dos veces.
+        if (prefs.getBoolean("final_continue_sent", false) &&
+            listOf("exitos", "comprobante", "operación realizada", "operacion realizada", "procesada con éxito")
+                .any { joined.contains(it) }) {
+            prefs.edit().putBoolean("automation_active", false)
+                .putBoolean("final_continue_sent", false)
+                .putString("last_service_status", "Compra realizada. Bot detenido.").apply()
+            updateFloatingButton()
+            Toast.makeText(this, "Compra realizada. Bot detenido.", Toast.LENGTH_LONG).show()
+            return
+        }
         val formVisible = lower.any {
             it == "monto" || it == "cuenta a debitar" || it == "cuenta destino" ||
                 it == "destino de los fondos" || it.startsWith("monto máximo") ||
+                it.startsWith("actividad economica") || it.startsWith("actividad económica") ||
                 it.matches(Regex("""monto\s*\(usd\)"""))
         }
-        if (formVisible) {
-            prefs.edit().putString("last_service_status", "Formulario de compra abierto (ciclo $heartbeatCycles). Llenando datos.").apply()
+        val nowHb = System.currentTimeMillis()
+        // Una lista (cuentas / destino / actividad) puede abrirse en otra ventana
+        // sin los rótulos del formulario: seguir en el formulario, no navegar.
+        val listPending = (pendingAccountKind != null || pendingFormChoiceKey != null) &&
+            nowHb - lastFormActionAt < 5000L
+        if (formVisible || listPending) {
+            if (lower.any { it.startsWith("realizando operaci") }) return
+            formStep(root, prefs)
+            return
+        }
+        // Después del último Continuar, dar tiempo a BDV antes de volver a navegar.
+        val finalAt = prefs.getLong("final_continue_at", 0L)
+        if (finalAt > 0 && nowHb - finalAt < 8000L) {
+            prefs.edit().putString("last_service_status", "Esperando respuesta de BDV…").apply()
             return
         }
         val blocked = listOf(
@@ -1950,21 +2278,11 @@ class BdvAccessibilityService : AccessibilityService() {
                                         ocrMessage.contains("error interno") ||
                                         ocrMessage.contains("ocurrio un error") ||
                                         ocrMessage.contains("ocurrió un error"))) {
-                                        // OCR can detect an error even when the
-                                        // accessibility tree cannot. Stop rather
-                                        // than retrying the form underneath it.
-                                        prefs.edit()
-                                            .putBoolean("automation_active", false)
-                                            .putString(
-                                                "last_service_status",
-                                                "Bot pausado por seguridad: OCR detectó un error de BDV. Revisa la pantalla antes de volver a iniciar."
-                                            ).apply()
-                                        updateFloatingButton()
-                                        Toast.makeText(
-                                            this@BdvAccessibilityService,
-                                            "Bot pausado por seguridad: revisa el error de BDV.",
-                                            Toast.LENGTH_LONG
-                                        ).show()
+                                        // Error de BDV leído por OCR: no detener el bot.
+                                        prefs.edit().putString(
+                                            "last_service_status",
+                                            "BDV mostró un error; el bot sigue intentando Continuar."
+                                        ).apply()
                                         return@addOnSuccessListener
                                     }
                                     // On some BDV versions the large form is a canvas and
