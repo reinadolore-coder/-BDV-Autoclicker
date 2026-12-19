@@ -32,13 +32,11 @@ import java.util.Locale
 /**
  * Observes visible BDV labels and reports the limit actually displayed.
  * It may click unique, exact "Divisas", "Compra", and non-final "Continuar"
- * controls only when their clickable ancestor is enabled. Disabled controls
- * are retried on subsequent accessibility events; no timed blind taps are used.
- * A visible "Mecanismo cerrado" message resets the navigation sequence so it
- * can restart at Divisas. "Error inesperado" is treated as transient: actions
- * wait until that message disappears, then observation resumes. It fills only
- * a uniquely labelled numeric "Monto" field and never reads credentials, OTPs,
- * PINs, biometric data, or clicks final purchase/approval controls.
+ * controls only when their clickable ancestor is enabled. Any unexpected error
+ * or unknown package pauses automation. A visible "Mecanismo cerrado" message
+ * resets the navigation sequence. It fills only a uniquely labelled numeric
+ * "Monto" field and never reads credentials, OTPs, PINs, biometric data, or
+ * clicks final purchase/approval controls.
  */
 class BdvAccessibilityService : AccessibilityService() {
     private var lastNotice = ""
@@ -710,30 +708,29 @@ class BdvAccessibilityService : AccessibilityService() {
             }
         }
 
-        // A generic unexpected error is transient: do not abandon the run,
-        // but do not click through a visible error dialog. Resume automatically
-        // on the next accessibility event after the message disappears.
+        // An unexpected error is not safe to dismiss or retry automatically.
+        // Pause immediately and require a fresh user START after the user has
+        // inspected the message. Never press Aceptar or Continuar on an unknown
+        // dialog, even if the underlying form is still visible.
         if (unexpectedError) {
             lastClickedTarget = ""
-            // El aviso aparece sobre el mismo formulario: vigilar Continuar y pulsarlo al habilitarse.
-            startContinueRetry(packageName)
-            if (!unexpectedErrorActive) {
-                unexpectedErrorActive = true
-                Toast.makeText(this, "Error inesperado detectado. Intentando cerrar el aviso y continuar…", Toast.LENGTH_LONG).show()
-            }
-            // Dismissing a uniquely labelled Aceptar button is safe; never
-            // choose a generic retry or purchase action for an unknown error.
-            val dismissKey = "$packageName:${root.windowId}:ErrorAceptar"
-            if (dismissKey != lastActionKey && clickUniqueExactLabel(root, "Aceptar")) {
-                lastActionKey = dismissKey
-                lastActionScreenSignature = "error inesperado"
-            }
+            continueRetryLoopActive = false
+            unexpectedErrorActive = true
+            prefs.edit()
+                .putBoolean("automation_active", false)
+                .putString(
+                    "last_service_status",
+                    "Bot pausado por seguridad: BDV mostró un error inesperado. Revisa el aviso y pulsa START manualmente cuando la pantalla esté clara."
+                ).apply()
+            updateFloatingButton()
+            Toast.makeText(
+                this,
+                "Bot pausado por seguridad: revisa el error de BDV.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
         } else if (unexpectedErrorActive) {
             unexpectedErrorActive = false
-            if (lastActionKey.endsWith(":ErrorAceptar")) {
-                lastActionKey = ""
-                lastActionScreenSignature = ""
-            }
         }
 
         // Account selection is semantic: infer the required currency from the
@@ -1410,10 +1407,11 @@ class BdvAccessibilityService : AccessibilityService() {
     }
 
     private fun isExpectedBdvWindow(activePackage: String?, expectedPackage: String): Boolean {
-        if (activePackage.isNullOrBlank()) return false
-        return activePackage.equals(expectedPackage, ignoreCase = true) ||
-            activePackage.contains("bdv", ignoreCase = true) ||
-            activePackage.contains("venezuela", ignoreCase = true)
+        // The configured package is discovered from an installed app entry.
+        // Substring matching is unsafe: unrelated apps can contain "bdv" or
+        // "venezuela" in their package name. Fail closed if unset or different.
+        if (activePackage.isNullOrBlank() || expectedPackage.isBlank()) return false
+        return activePackage.equals(expectedPackage, ignoreCase = false)
     }
 
     // If Android refuses the screenshot/OCR path, fall back to an exact,
@@ -1533,9 +1531,22 @@ class BdvAccessibilityService : AccessibilityService() {
                                         ocrMessage.contains("error interno") ||
                                         ocrMessage.contains("ocurrio un error") ||
                                         ocrMessage.contains("ocurrió un error")) {
-                                        // El aviso temporal del video está sobre el formulario:
-                                        // pulsar Continuar al habilitarse, sin volver a Divisas.
-                                        startContinueRetry(expectedPackage)
+                                        // OCR can detect an error even when the
+                                        // accessibility tree cannot. Stop rather
+                                        // than retrying the form underneath it.
+                                        prefs.edit()
+                                            .putBoolean("automation_active", false)
+                                            .putString(
+                                                "last_service_status",
+                                                "Bot pausado por seguridad: OCR detectó un error de BDV. Revisa la pantalla antes de volver a iniciar."
+                                            ).apply()
+                                        updateFloatingButton()
+                                        Toast.makeText(
+                                            this@BdvAccessibilityService,
+                                            "Bot pausado por seguridad: revisa el error de BDV.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                        return@addOnSuccessListener
                                     }
                                     // On some BDV versions the large form is a canvas and
                                     // its maximum is invisible to AccessibilityNodeInfo.
