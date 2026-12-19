@@ -1373,51 +1373,48 @@ class BdvAccessibilityService : AccessibilityService() {
                                     }
                                     if (allowNavigationTaps && !ocrShowsPurchaseForm) {
                                         fun normalizedNavigationLabel(value: String): String =
-                                            value.trim()
-                                                .replace(Regex("""\s+"""), " ")
-                                                .trimEnd(':', '.', ',', ';')
-                                                .lowercase()
+                                            value.trim().lowercase()
+                                                .replace(Regex("""[^\\p{L}\\p{N}]+"""), " ")
+                                                .replace(Regex("""\\s+"""), " ").trim()
+                                        // Match complete labels despite OCR punctuation/spacing changes.
                                         val divisas = lines.filter {
-                                            normalizedNavigationLabel(it.text) == "divisas"
+                                            val label = normalizedNavigationLabel(it.text)
+                                            label == "divisas" || label == "menu divisas"
                                         }
+                                        // BDV menu placement varies; allow the lower 28% of the screen.
+                                        // The form guard above prevents taps on purchase-form controls.
                                         val compra = lines.filter {
-                                            val line = normalizedNavigationLabel(it.text)
-                                            line == "compra" || line == "compra de divisas"
+                                            val label = normalizedNavigationLabel(it.text)
+                                            label == "compra" || label == "compra de divisas"
                                         }.filter { line ->
                                             val box = line.boundingBox
-                                            box != null && box.centerY() >= (bitmap.height * 0.88f).toInt()
+                                            box != null && box.centerY() >= (bitmap.height * 0.72f).toInt()
                                         }
-                                        if (divisas.size == 1 &&
-                                            !lastClickedTarget.equals("Divisas", ignoreCase = true)) {
-                                            // First navigation step is always Divisas.
+                                        val divisasY = divisas.firstOrNull()?.boundingBox?.centerY()
+                                        val compraY = compra.firstOrNull()?.boundingBox?.centerY()
+                                        val diagnostic = "OCR: ${lines.size} líneas; Divisas=${divisas.size}" +
+                                            (divisasY?.let { " (y ${it * 100 / bitmap.height}%)" } ?: "") +
+                                            "; Compra=${compra.size}" +
+                                            (compraY?.let { " (y ${it * 100 / bitmap.height}%)" } ?: "") +
+                                            "; formulario=no."
+                                        prefs.edit().putString("last_service_status", diagnostic).apply()
+                                        if (divisas.size == 1 && !lastClickedTarget.equals("Divisas", ignoreCase = true)) {
                                             dispatchOcrTap(divisas.first().boundingBox, "Divisas", bitmap.width, bitmap.height)
-                                        } else if (lastClickedTarget.equals("Divisas", ignoreCase = true) &&
-                                            compra.size == 1) {
-                                            // Divisas was already tapped and OCR now sees exactly one
-                                            // visible Compra entry. This is a navigation-menu action,
-                                            // not a purchase confirmation. Tap its actual OCR bounds;
-                                            // never infer enabled/disabled state from text color.
+                                        } else if (lastClickedTarget.equals("Divisas", ignoreCase = true) && compra.size == 1) {
                                             dispatchOcrTap(compra.first().boundingBox, "Compra", bitmap.width, bitmap.height)
-                                        } else if (divisas.size == 1 &&
-                                            lastClickedTarget.equals("Divisas", ignoreCase = true) &&
-                                            compra.isEmpty()) {
-                                            // The menu did not advance yet. Retry Divisas only while
-                                            // Compra is not visible; never tap the same menu blindly.
+                                        } else if (divisas.size == 1 && lastClickedTarget.equals("Divisas", ignoreCase = true) && compra.isEmpty()) {
                                             dispatchOcrTap(divisas.first().boundingBox, "Divisas", bitmap.width, bitmap.height)
                                         } else if (divisas.isEmpty() && compra.isEmpty()) {
-                                            lastOcrTapTarget = ""
-                                            prefs.edit().putString(
-                                                "last_service_status",
-                                                "OCR tomó la pantalla, pero no reconoció Divisas ni Compra; reintentando navegación."
-                                            ).apply()
                                             mainHandler.postDelayed({
                                                 val currentPackage = rootInActiveWindow?.packageName?.toString()
-                                                if (prefs.getBoolean("automation_active", false) &&
-                                                    isExpectedBdvWindow(currentPackage, expectedPackage)) {
+                                                if (prefs.getBoolean("automation_active", false) && isExpectedBdvWindow(currentPackage, expectedPackage)) {
                                                     requestOcrNavigation(expectedPackage, allowNavigationTaps)
                                                 }
                                             }, 2800L)
                                         }
+                                    } else if (allowNavigationTaps) {
+                                        prefs.edit().putString("last_service_status",
+                                            "OCR reconoció campos del formulario BDV; no se pulsa el menú para evitar tocar el formulario.").apply()
                                     }
                                 } finally {
                                     bitmap.recycle()
