@@ -105,7 +105,7 @@ class MainActivity : Activity() {
 
         content.addView(space(5))
         val amountCard = card()
-        amountCard.addView(sectionTitle("MONTO AUTOMÁTICO BDV", "Primero consulta con 500 USD; luego regresa y coloca exactamente el máximo que informe BDV."))
+        amountCard.addView(sectionTitle("MONTO AUTOMÁTICO BDV", "Elige un objetivo. La prueba inicial será de hasta 300 USD o 150 USD según el saldo; después se usa el límite real que informe BDV."))
         amount = EditText(this).apply {
             hint = "El bot determina el monto según el máximo de BDV"
             inputType = 8194
@@ -179,6 +179,37 @@ class MainActivity : Activity() {
         })
         accountCard.addView(destinationAccount, fullWidth())
         content.addView(accountCard, fullWidth())
+
+        // Estas selecciones son datos declarados por la persona; nunca se
+        // inventan valores para los campos de destino o actividad económica.
+        val formChoiceCard = card()
+        formChoiceCard.addView(sectionTitle(
+            "DATOS DEL FORMULARIO BDV",
+            "Escribe el texto exacto que quieres seleccionar en cada lista. Si lo dejas vacío, el bot no inventa una opción."
+        ))
+        fun configuredChoice(key: String, hintText: String): EditText {
+            val field = EditText(this).apply {
+                hint = hintText
+                setSingleLine(true)
+                textSize = 12f
+                setTextColor(ink)
+                setPadding(dp(9), dp(6), dp(9), dp(6))
+                background = rounded(intArrayOf(Color.rgb(246, 249, 253), Color.rgb(246, 249, 253)), 12, Color.rgb(225, 232, 242))
+                setText(accountPrefs.getString(key, "").orEmpty())
+            }
+            field.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { }
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    accountPrefs.edit().putString(key, s?.toString()?.trim().orEmpty()).apply()
+                }
+                override fun afterTextChanged(s: Editable?) { }
+            })
+            return field
+        }
+        formChoiceCard.addView(configuredChoice("funds_destination", "Destino de los fondos (texto exacto)"), fullWidth())
+        formChoiceCard.addView(space(3))
+        formChoiceCard.addView(configuredChoice("economic_activity", "Actividad económica (texto exacto)"), fullWidth())
+        content.addView(formChoiceCard, fullWidth())
         balancesStatus = text(
             "Saldos BDV: esperando los saldos disponibles de ambas cuentas…",
             12f, muted, false
@@ -465,6 +496,8 @@ class MainActivity : Activity() {
                 if (rate != null) {
                     bcvRate.setText(rate.toString())
                     rateVerifiedToday = true
+                    getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                        .putString("bcv_rate", rate.toString()).apply()
                     rateStatus.text = "✓ Tasa verificada para hoy · $date · BCV Today"
                     rateStatus.setTextColor(green)
                     calculateTotal()
