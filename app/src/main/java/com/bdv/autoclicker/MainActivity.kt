@@ -42,6 +42,8 @@ class MainActivity : Activity() {
     private lateinit var limitStatus: TextView
     private lateinit var automationStatus: TextView
     private lateinit var balancesStatus: TextView
+    private lateinit var originAccountStatus: TextView
+    private lateinit var destinationAccountStatus: TextView
     private lateinit var calculateButton: Button
     private var detectedLimitUsd: Double? = null
     private var rateVerifiedToday = false
@@ -69,6 +71,8 @@ class MainActivity : Activity() {
     private val amber = Color.rgb(184, 115, 20)    // #B87314
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Cada inicio comienza sin un monto de compra preconfigurado.
+        getSharedPreferences("bdv_state", MODE_PRIVATE).edit().remove("target_usd").apply()
         super.onCreate(savedInstanceState)
         window.statusBarColor = navy
         window.navigationBarColor = navy
@@ -157,7 +161,8 @@ class MainActivity : Activity() {
             }
             override fun afterTextChanged(s: Editable?) { }
         })
-        amount.setText(getSharedPreferences("bdv_state", MODE_PRIVATE).getString("target_usd", "").orEmpty())
+        amount.setText("")
+        amount.hint = "0 USD — escribe el monto que deseas comprar"
         amountCard.addView(amount, fullWidth())
         commissionCheckBox = CheckBox(this).apply {
             text = "Incluir comisión del 0,5 %"
@@ -179,52 +184,15 @@ class MainActivity : Activity() {
         topCards.addView(amountCard, fullWidth())
         content.addView(topCards, fullWidth())
 
-        // Optional account matchers let the user choose among multiple BDV
-        // accounts without embedding account numbers in the application.
+        // Mostrar únicamente cuentas reales leídas desde la pantalla de BDV.
         content.addView(space(5))
         val accountCard = card()
-        accountCard.addView(sectionTitle("TUS CUENTAS BDV", "Cuentas que seleccionará el asistente"))
-        val accountPrefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
-        if (accountPrefs.getString("origin_account_match", null).isNullOrBlank()) accountPrefs.edit().putString("origin_account_match", "Saldo Cuenta Corriente (01020097)").apply()
-        if (accountPrefs.getString("destination_account_match", null).isNullOrBlank()) accountPrefs.edit().putString("destination_account_match", "Saldo Cuenta USD (01021605)").apply()
-        val originAccount = EditText(this).apply {
-            hint = "Saldo Cuenta Corriente (01020097)"
-            setSingleLine(true)
-            textSize = 13f
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.rgb(190, 205, 220))
-            textSize = 13f
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, Color.rgb(46, 95, 163))
-            minHeight = dp(44)
-            setText(accountPrefs.getString("origin_account_match", "Saldo Cuenta Corriente (01020097)").orEmpty().ifBlank { "Saldo Cuenta Corriente (01020097)" })
-        }
-        originAccount.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { }
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                accountPrefs.edit().putString("origin_account_match", s?.toString()?.trim().orEmpty()).apply()
-            }
-            override fun afterTextChanged(s: Editable?) { }
-        })
-        accountCard.addView(originAccount, fullWidth())
-        val destinationAccount = EditText(this).apply {
-            hint = "Saldo Cuenta USD (01021605)"
-            setSingleLine(true)
-            textSize = 13f
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.rgb(190, 205, 220))
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, Color.rgb(46, 95, 163))
-            setText(accountPrefs.getString("destination_account_match", "Saldo Cuenta USD (01021605)").orEmpty().ifBlank { "Saldo Cuenta USD (01021605)" })
-        }
-        destinationAccount.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { }
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                accountPrefs.edit().putString("destination_account_match", s?.toString()?.trim().orEmpty()).apply()
-            }
-            override fun afterTextChanged(s: Editable?) { }
-        })
-        accountCard.addView(destinationAccount, fullWidth())
+        accountCard.addView(sectionTitle("CUENTAS BDV", "Cuentas detectadas durante tu sesión bancaria"))
+        originAccountStatus = text("Cuenta en bolívares: esperando lectura de BDV…", 13f, muted, false)
+        destinationAccountStatus = text("Cuenta en dólares: esperando lectura de BDV…", 13f, muted, false)
+        accountCard.addView(originAccountStatus, fullWidth())
+        accountCard.addView(space(4))
+        accountCard.addView(destinationAccountStatus, fullWidth())
         content.addView(accountCard, fullWidth())
         content.addView(space(8))
 
@@ -470,6 +438,7 @@ class MainActivity : Activity() {
             rateHandler.postDelayed(rateRefreshTask, 15 * 60 * 1000L)
             readDetectedLimit()
             if (::balancesStatus.isInitialized) refreshBalanceSummary()
+            if (::originAccountStatus.isInitialized && ::destinationAccountStatus.isInitialized) refreshAccountSummary()
             if (::result.isInitialized && ::amount.isInitialized && ::bcvRate.isInitialized) calculateTotal()
             if (::automationStatus.isInitialized) {
                 val status = getSharedPreferences("bdv_state", MODE_PRIVATE)
@@ -486,6 +455,16 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun refreshAccountSummary() {
+        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        val ves = prefs.getString("selected_origin_account_label", null)
+        val usd = prefs.getString("selected_destination_account_label", null)
+        originAccountStatus.text = ves?.let { "Cuenta en bolívares: $it" }
+            ?: "Cuenta en bolívares: esperando lectura de BDV al iniciar sesión."
+        destinationAccountStatus.text = usd?.let { "Cuenta en dólares: $it" }
+            ?: "Cuenta en dólares: esperando lectura de BDV al iniciar sesión."
+    }
+
     private fun launchBdv() {
         // A previous BDV session's limit must never be presented as if it
         // belonged to the new purchase session. The service will repopulate
@@ -495,6 +474,10 @@ class MainActivity : Activity() {
             .remove("limit_usd")
             .remove("visible_balance_ves")
             .remove("visible_balance_usd")
+            .remove("selected_origin_account_label")
+            .remove("selected_destination_account_label")
+            .remove("origin_account_match")
+            .remove("destination_account_match")
             .putLong("session_token", getSharedPreferences("bdv_state", MODE_PRIVATE).getLong("session_token", 0L) + 1L)
             .putBoolean("probe_submitted", false)
             .putBoolean("automation_active", true)
