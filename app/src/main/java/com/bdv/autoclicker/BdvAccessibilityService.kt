@@ -47,6 +47,7 @@ class BdvAccessibilityService : AccessibilityService() {
     private var restartPending = false
     private var unexpectedErrorActive = false
     private var continueRetryLoopActive = false
+    private var compraEnableWatchActive = false
     private var lastClickedTarget = ""
     // Desired currency is inferred from the BDV field label, never from a hardcoded account number.
     private var pendingAccountKind: String? = null
@@ -461,6 +462,10 @@ class BdvAccessibilityService : AccessibilityService() {
                     label.matches(Regex("""monto\s*\(usd\)""", RegexOption.IGNORE_CASE)) ||
                     label.startsWith("Monto máximo", true)
             }
+            if (!isPurchaseFormScreen &&
+                lastClickedTarget.equals("Divisas", ignoreCase = true) && hasCompra) {
+                startCompraEnableWatch(packageName)
+            }
             val actionTarget = when {
                 isPurchaseFormScreen -> null
                 restartPending && hasDivisas -> "Divisas"
@@ -630,6 +635,55 @@ class BdvAccessibilityService : AccessibilityService() {
             .apply()
     }
 
+    /** Polls the exact Compra control until Accessibility reports it enabled. */
+    private fun startCompraEnableWatch(expectedPackage: String) {
+        if (compraEnableWatchActive) return
+        compraEnableWatchActive = true
+        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        fun inspect() {
+            if (!prefs.getBoolean("automation_active", false) ||
+                !lastClickedTarget.equals("Divisas", ignoreCase = true)) {
+                compraEnableWatchActive = false
+                return
+            }
+            val root = rootInActiveWindow
+            if (root == null || !isExpectedBdvWindow(root.packageName?.toString(), expectedPackage)) {
+                compraEnableWatchActive = false
+                return
+            }
+            val labels = mutableListOf<String>()
+            fun collect(node: AccessibilityNodeInfo?) {
+                if (node == null || labels.size >= 160) return
+                if (!node.isEditable) {
+                    node.text?.toString()?.takeIf { it.isNotBlank() }?.let(labels::add)
+                    node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let(labels::add)
+                }
+                for (i in 0 until node.childCount) collect(node.getChild(i))
+            }
+            collect(root)
+            val formVisible = labels.any {
+                val label = it.trim().trimEnd(':')
+                label.equals("Cuenta a debitar", true) || label.equals("Cuenta destino", true) ||
+                    label.equals("Destino de los fondos", true) || label.equals("Monto", true) ||
+                    label.startsWith("Monto máximo", true)
+            }
+            if (formVisible || labels.none { it.trim().equals("Compra", true) }) {
+                compraEnableWatchActive = false
+                return
+            }
+            if (clickUniqueExactLabel(root, "Compra")) {
+                lastClickedTarget = "Compra"
+                lastActionKey = expectedPackage + ":" + root.windowId + ":Compra"
+                lastActionScreenSignature = labels.map { it.trim().lowercase() }.distinct().sorted().joinToString("|")
+                lastNavigationClickAt = System.currentTimeMillis()
+                compraEnableWatchActive = false
+                prefs.edit().putString("last_service_status", "Compra se habilitó; clic ejecutado inmediatamente.").apply()
+                return
+            }
+            mainHandler.postDelayed({ inspect() }, 250L)
+        }
+        mainHandler.postDelayed({ inspect() }, 50L)
+    }
     private fun startContinueRetry(expectedPackage: String) {
         if (continueRetryLoopActive) return
         continueRetryLoopActive = true
