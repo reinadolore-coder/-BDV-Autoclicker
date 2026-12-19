@@ -80,10 +80,10 @@ class MainActivity : Activity() {
             fitsSystemWindows = true
         }
         val scroll = ScrollView(this).apply {
-            isFillViewport = true
+            isFillViewport = false
             clipToPadding = false
-            setPadding(dp(10), dp(6), dp(10), dp(10))
-            fitsSystemWindows = true
+            setPadding(dp(10), dp(6), dp(10), dp(14))
+            fitsSystemWindows = false
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -103,7 +103,7 @@ class MainActivity : Activity() {
 
         content.addView(space(3))
         val topCards = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.TOP
         }
         val rateCard = card()
@@ -125,9 +125,8 @@ class MainActivity : Activity() {
         }
         rateCard.addView(rateStatus)
         rateCard.addView(actionButton("Actualizar tasa", amber) { fetchBcvRate() }, fullWidth())
-        topCards.addView(rateCard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginEnd = dp(4)
-        })
+        topCards.addView(rateCard, fullWidth())
+        topCards.addView(space(8))
 
         val amountCard = card()
         amountCard.addView(sectionTitle("MONTO A COMPRAR · USD", "Se enviará este mismo monto, sujeto a saldo y límite BDV."))
@@ -177,9 +176,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, dp(2))
         }
         amountCard.addView(limitStatus)
-        topCards.addView(amountCard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginStart = dp(4)
-        })
+        topCards.addView(amountCard, fullWidth())
         content.addView(topCards, fullWidth())
 
         // Optional account matchers let the user choose among multiple BDV
@@ -229,6 +226,7 @@ class MainActivity : Activity() {
         })
         accountCard.addView(destinationAccount, fullWidth())
         content.addView(accountCard, fullWidth())
+        content.addView(space(8))
 
         // Dos listas preconfiguradas que corresponden exactamente a los campos
         // del formulario grande de BDV. Se eligen aquí una sola vez y el servicio
@@ -289,13 +287,17 @@ class MainActivity : Activity() {
             "Actividades financieras y de seguros", "Comercio al por mayor y al por menor"
         ))
         content.addView(formChoiceCard, fullWidth())
+        content.addView(space(8))
+        val balancesCard = card()
+        balancesCard.addView(sectionTitle("SALDOS Y DISPONIBILIDAD", "Datos leídos de BDV; no se muestran importes inventados."))
         balancesStatus = text(
             "Saldos BDV: esperando los saldos disponibles de ambas cuentas…",
             12f, muted, false
         ).apply { setPadding(dp(5), dp(4), dp(5), dp(4)) }
-        content.addView(balancesStatus, fullWidth())
+        balancesCard.addView(balancesStatus, fullWidth())
+        content.addView(balancesCard, fullWidth())
 
-        content.addView(space(5))
+        content.addView(space(8))
         val totalCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(6), dp(4), dp(6), dp(4))
@@ -308,7 +310,7 @@ class MainActivity : Activity() {
         totalCard.addView(result)
         totalCard.addView(text("Importe estimado en bolívares.", 10f, muted, false))
         content.addView(totalCard, fullWidth())
-        content.addView(space(5))
+        content.addView(space(8))
         val quickActions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -328,7 +330,7 @@ class MainActivity : Activity() {
             marginStart = dp(6)
         })
         content.addView(quickActions, fullWidth())
-        content.addView(space(5))
+        content.addView(space(8))
         val startButton = actionButton("▶  INICIAR ASISTENTE BDV", cyan) {
             val configuredUsd = parseAmount(amount.text.toString())
             val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
@@ -398,7 +400,7 @@ class MainActivity : Activity() {
 
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(8), dp(5), dp(8), dp(5))
+        setPadding(dp(12), dp(10), dp(12), dp(10))
         background = rounded(intArrayOf(cardBlue, cardBlue), 14, Color.rgb(46, 95, 163))
     }
 
