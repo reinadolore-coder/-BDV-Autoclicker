@@ -1302,18 +1302,13 @@ class BdvAccessibilityService : AccessibilityService() {
                                             val state = getSharedPreferences("bdv_state", MODE_PRIVATE)
                                             state.edit().putString("limit_text", raw)
                                                 .putString("limit_usd", maximum.toString()).apply()
-                                            if (!state.getBoolean("final_amount_submitted", false) &&
-                                                !state.getBoolean("limit_back_sent", false)) {
-                                                    val returned = performGlobalAction(GLOBAL_ACTION_BACK)
-                                                    if (returned) {
-                                                        state.edit().putBoolean("limit_retry_pending", true)
-                                                            .putBoolean("limit_back_sent", true)
-                                                            .putString("last_service_status", "OCR detectó máximo BDV: $raw USD. Regresando a Compra.").apply()
-                                                        lastFilledFieldKey = ""
-                                                    } else {
-                                                        state.edit().putString("last_service_status", "OCR detectó máximo BDV: $raw USD, pero Android rechazó Atrás; se reintentará.").apply()
-                                                    }
-                                                    return@addOnSuccessListener
+                                            val requested = state.getString("target_usd", null)?.toDoubleOrNull()
+                                            val status = if (requested != null && requested > maximum + 0.000001) {
+                                                "BDV muestra un máximo de $raw USD y configuraste $requested USD. No se cambia el monto ni se regresa; revisa el límite."
+                                            } else {
+                                                "Máximo vigente de BDV detectado por OCR: $raw USD. Se conserva el monto configurado."
+                                            }
+                                            state.edit().putString("last_service_status", status).apply()
                                             }
                                         }
                                     }
