@@ -443,8 +443,7 @@ class MainActivity : Activity() {
         val usdCapacity = if (rate != null && rate > 0) balance / rate else null
         val bankLimit = prefs.getString("limit_usd", null)?.toDoubleOrNull()
             ?.takeIf { it.isFinite() && it > 0 }
-        val configured = parseAmount(amount.text.toString())?.takeIf { it > 0 }
-        val capacity = usdCapacity?.let { minOf(it, bankLimit ?: it, configured ?: it) }
+        val capacity = usdCapacity?.let { minOf(it, bankLimit ?: it) }
         val actualUsd = usdLabel?.let { "Saldo cuenta USD: $it." } ?: ""
         val updatedAt = prefs.getLong("visible_balance_updated_at", 0L)
         val freshness = if (updatedAt > 0L) {
@@ -458,7 +457,6 @@ class MainActivity : Activity() {
                 append("Equivalente aproximado: ${fmt.format(usdCapacity)} USD. ")
                 append("Puedes comprar: ${fmt.format(capacity ?: 0.0)} USD")
                 if (bankLimit != null && bankLimit < usdCapacity) append(" (limitado por el máximo BDV)")
-                if (configured != null && configured < (bankLimit ?: usdCapacity)) append(" (limitado por tu objetivo)")
                 append(".")
             } else {
                 append("Falta una tasa BCV válida de hoy para calcular tu capacidad en USD.")
