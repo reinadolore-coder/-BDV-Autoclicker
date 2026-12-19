@@ -260,6 +260,7 @@ class BdvAccessibilityService : AccessibilityService() {
 
         collect(root)
         val joined = labels.joinToString(" ").lowercase()
+        if (handleInsufficientBalance(prefs, root, joined)) return
 
         // Este aviso es un límite diario, no un éxito ni un error transitorio.
         // Se detiene el bot para que la persona decida cómo continuar.
@@ -667,11 +668,13 @@ class BdvAccessibilityService : AccessibilityService() {
                         if (retryPending) {
                             flowPrefs.edit().putBoolean("limit_retry_pending", false)
                                 .putBoolean("limit_back_sent", false)
-                                .putBoolean("final_amount_submitted", true).apply()
+                                .putBoolean("final_amount_submitted", true)
+                                .putString("last_probe_amount_usd", targetText).apply()
                             Toast.makeText(this, "Monto seguro calculado con saldo y límite BDV: $targetText USD. Revisa la pantalla siguiente; no se confirma la compra.", Toast.LENGTH_LONG).show()
                         } else {
                             flowPrefs.edit().putBoolean("probe_submitted", true)
-                                .putBoolean("new_limit_required", false).apply()
+                                .putBoolean("new_limit_required", false)
+                                .putString("last_probe_amount_usd", targetText).apply()
                             Toast.makeText(this, "Monto inicial enviado para consultar el máximo por operación de BDV.", Toast.LENGTH_LONG).show()
                         }
                     } else {
@@ -707,6 +710,9 @@ class BdvAccessibilityService : AccessibilityService() {
             .remove("limit_usd")
             .remove("visible_balance_ves")
             .remove("visible_balance_usd")
+            .remove("balance_retry_ceiling_usd")
+            .remove("last_probe_amount_usd")
+            .putBoolean("balance_rejection_handled", false)
             .putBoolean("probe_submitted", false)
             .putBoolean("limit_retry_pending", false)
             .putBoolean("limit_back_sent", false)
@@ -963,13 +969,16 @@ class BdvAccessibilityService : AccessibilityService() {
         } else {
             listOf(500.0, 300.0, 250.0, 200.0, 150.0, 100.0)
         }
+        val retryCeiling = prefs.getString("balance_retry_ceiling_usd", null)
+            ?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
+        val eligibleCandidates = candidateAmounts.filter { retryCeiling == null || it <= retryCeiling }
 
         // Usar exclusivamente la tasa que muestra BDV para calcular el poder
         // de compra. No añadir 0,5 % aquí: BDV aplica la comisión/exoneración
         // según la cuenta seleccionada y el formulario. Si el banco rechaza
         // por saldo, ese rechazo debe detener el intento y no repetir el mismo monto.
         // El límite vigente de BDV y el objetivo configurado siguen siendo topes.
-        val balanceBasedProbe = candidateAmounts
+        val balanceBasedProbe = eligibleCandidates
             .firstOrNull { availableUsd >= it }
             ?: run {
                 prefs.edit().putString(
@@ -989,6 +998,56 @@ class BdvAccessibilityService : AccessibilityService() {
             return null
         }
         return safeProbe
+    }
+
+    /**
+     * Ante un rechazo explícito de saldo, baja al siguiente importe de prueba.
+     * Nunca reenvía el mismo monto ni intenta atravesar una pantalla de revisión.
+     */
+    private fun handleInsufficientBalance(
+        prefs: android.content.SharedPreferences,
+        root: AccessibilityNodeInfo?,
+        message: String
+    ): Boolean {
+        val lower = message.lowercase()
+        val insufficient = listOf(
+            "saldo insuficiente",
+            "fondos insuficientes",
+            "no posee saldo suficiente",
+            "no tienes saldo suficiente",
+            "saldo disponible insuficiente",
+            "monto supera el saldo disponible"
+        ).any { lower.contains(it) }
+        if (!insufficient) {
+            if (prefs.getBoolean("balance_rejection_handled", false)) {
+                prefs.edit().putBoolean("balance_rejection_handled", false).apply()
+            }
+            return false
+        }
+        if (prefs.getBoolean("balance_rejection_handled", false)) return true
+
+        val previous = prefs.getString("last_probe_amount_usd", null)?.toDoubleOrNull()
+        val steps = listOf(500.0, 300.0, 250.0, 200.0, 150.0, 100.0)
+        val next = previous?.let { amount -> steps.firstOrNull { it < amount } }
+        val edit = prefs.edit().putBoolean("balance_rejection_handled", true)
+        if (next == null) {
+            edit.putBoolean("automation_active", false)
+                .putString("last_service_status", "BDV rechazó por saldo insuficiente incluso en el menor importe. Bot detenido; revisa el saldo.")
+                .apply()
+            updateFloatingButton()
+            Toast.makeText(this, "Saldo insuficiente. Bot detenido; no se repetirá la compra.", Toast.LENGTH_LONG).show()
+        } else {
+            edit.putString("balance_retry_ceiling_usd", next.toString())
+                .putBoolean("probe_submitted", false)
+                .putBoolean("limit_retry_pending", false)
+                .putBoolean("limit_back_sent", false)
+                .putBoolean("final_amount_submitted", false)
+                .putString("last_service_status", "BDV rechazó el monto anterior por saldo. Se intentará un monto menor: $next USD, con saldo y tasa vigentes.")
+                .apply()
+            Toast.makeText(this, "BDV indicó saldo insuficiente. Se probará un monto menor: $next USD.", Toast.LENGTH_LONG).show()
+        }
+        if (root != null) clickUniqueExactLabel(root, "Aceptar")
+        return true
     }
 
     private fun isExpectedBdvWindow(activePackage: String?, expectedPackage: String): Boolean {
@@ -1079,6 +1138,9 @@ class BdvAccessibilityService : AccessibilityService() {
                                     }
                                     val lines = result.textBlocks.flatMap { it.lines }
                                     val ocrMessage = result.text.lowercase()
+                                    if (handleInsufficientBalance(
+                                            prefs, rootInActiveWindow, ocrMessage
+                                        )) return@addOnSuccessListener
 
                                     if (ocrMessage.contains("excediste el límite de tu compra diaria") ||
                                         ocrMessage.contains("excediste el limite de tu compra diaria")) {
