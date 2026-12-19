@@ -61,6 +61,8 @@ class BdvAccessibilityService : AccessibilityService() {
     private var pendingAccountKind: String? = null
     private var pendingFormChoiceKey: String? = null
     private var pendingFormChoiceAt = 0L
+    private var lastChoiceScrollAt = 0L
+    private var choiceScrollBackward = false
     private val completedFormChoices = mutableSetOf<String>()
     private var lastDeviceBlockNotice = ""
     private var overlayWindowManager: WindowManager? = null
@@ -866,8 +868,8 @@ class BdvAccessibilityService : AccessibilityService() {
                 .replace(Regex("""\p{Mn}+"""), "").replace(Regex("""\s+"""), " ")
             val secondFormVisible = configuredChoices.any { (_, sel) -> sel.any { s0 -> labels.any { plain(it) == plain(s0) } } }
             if (!secondFormVisible && pendingFormChoiceKey == null) completedFormChoices.clear()
-            // Si la lista no mostró la opción en 4 s, volver a abrirla.
-            if (pendingFormChoiceKey != null && System.currentTimeMillis() - pendingFormChoiceAt > 4000L) {
+            // Si la lista no mostró la opción en 15 s, volver a abrirla.
+            if (pendingFormChoiceKey != null && System.currentTimeMillis() - pendingFormChoiceAt > 15000L) {
                 pendingFormChoiceKey = null
             }
             val pendingChoice = pendingFormChoiceKey
@@ -900,10 +902,36 @@ class BdvAccessibilityService : AccessibilityService() {
                 }
             } else {
                 val configuredValue = prefs.getString(pendingChoice, "").orEmpty().trim()
-                val exactOption = labels.firstOrNull { plain(it) == plain(configuredValue) }
-                    ?: labels.firstOrNull { plain(it).contains(plain(configuredValue)) && plain(it).length <= plain(configuredValue).length + 15 }
+                val want = plain(configuredValue)
+                val exactOption = labels.firstOrNull { plain(it) == want }
+                    ?: labels.firstOrNull {
+                        // Textos largos pueden salir recortados ("…") en la lista de BDV.
+                        val l = plain(it).trimEnd('.', '…', ' ')
+                        want.length >= 15 && l.length >= 15 && (want.startsWith(l) || l.startsWith(want))
+                    }
+                if (configuredValue.isNotBlank() && exactOption == null &&
+                    System.currentTimeMillis() - lastChoiceScrollAt > 700L) {
+                    // La opción está más abajo en la lista: desplazarla.
+                    lastChoiceScrollAt = System.currentTimeMillis()
+                    var scroller: AccessibilityNodeInfo? = null
+                    fun findScroll(n: AccessibilityNodeInfo?) {
+                        if (n == null || scroller != null) return
+                        if (n.isScrollable && n.isVisibleToUser) { scroller = n; return }
+                        for (i in 0 until n.childCount) findScroll(n.getChild(i))
+                    }
+                    findScroll(root)
+                    val sc = scroller
+                    if (sc != null) {
+                        if (!choiceScrollBackward) {
+                            if (!sc.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) choiceScrollBackward = true
+                        } else if (!sc.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
+                            choiceScrollBackward = false
+                        }
+                    }
+                }
                 if (configuredValue.isNotBlank() && exactOption != null &&
                     clickUniqueExactLabel(root, exactOption)) {
+                    choiceScrollBackward = false
                     pendingFormChoiceKey = null
                     completedFormChoices.add(pendingChoice)
                     prefs.edit().putString(
