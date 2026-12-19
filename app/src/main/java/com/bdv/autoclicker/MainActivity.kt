@@ -187,15 +187,19 @@ class MainActivity : Activity() {
         topCards.addView(amountCard, fullWidth())
         content.addView(topCards, fullWidth())
 
-        // Mostrar únicamente cuentas reales leídas desde la pantalla de BDV.
+        // Un solo bloque con los saldos reales de la sesión BDV actual.
         content.addView(space(5))
         val accountCard = card()
-        accountCard.addView(sectionTitle("CUENTAS BDV", "Cuentas detectadas durante tu sesión bancaria"))
-        originAccountStatus = text("Cuenta en bolívares: esperando lectura de BDV…", 13f, muted, false)
-        destinationAccountStatus = text("Cuenta en dólares: esperando lectura de BDV…", 13f, muted, false)
+        accountCard.addView(sectionTitle("SALDOS Y DISPONIBILIDAD", "Importes leídos directamente de BDV"))
+        originAccountStatus = text("Bolívares: esperando lectura de BDV…", 13f, muted, false)
+        destinationAccountStatus = text("Dólares: esperando lectura de BDV…", 13f, muted, false)
+        balancesStatus = text("Disponibilidad: esperando saldos y tasa vigente.", 12f, muted, false)
+            .apply { setPadding(dp(2), dp(5), dp(2), dp(2)) }
         accountCard.addView(originAccountStatus, fullWidth())
         accountCard.addView(space(4))
         accountCard.addView(destinationAccountStatus, fullWidth())
+        accountCard.addView(space(4))
+        accountCard.addView(balancesStatus, fullWidth())
         content.addView(accountCard, fullWidth())
         content.addView(space(8))
 
@@ -259,16 +263,6 @@ class MainActivity : Activity() {
             "Actividades financieras y de seguros", "Comercio al por mayor y al por menor"
         ))
         content.addView(formChoiceCard, fullWidth())
-        content.addView(space(8))
-        val balancesCard = card()
-        balancesCard.addView(sectionTitle("SALDOS Y DISPONIBILIDAD", "Datos leídos de BDV; no se muestran importes inventados."))
-        balancesStatus = text(
-            "Saldos BDV: esperando los saldos disponibles de ambas cuentas…",
-            12f, muted, false
-        ).apply { setPadding(dp(5), dp(4), dp(5), dp(4)) }
-        balancesCard.addView(balancesStatus, fullWidth())
-        content.addView(balancesCard, fullWidth())
-
         content.addView(space(8))
         val totalCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -443,18 +437,12 @@ class MainActivity : Activity() {
 
     private fun refreshAccountSummary() {
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
-        val ves = prefs.getString("selected_origin_account_label", null)
-        val usd = prefs.getString("selected_destination_account_label", null)
-        // Identificadores de respaldo configurados por la persona. No se inventa
-        // ningún saldo: el importe real solo se muestra cuando BDV lo expone.
         val vesBalance = prefs.getString("visible_balance_ves", null)
         val usdBalance = prefs.getString("visible_balance_usd", null)
-        originAccountStatus.text = "Saldo Cuenta Corriente (0102****0097)" +
-            (ves?.let { "\nCuenta detectada en BDV: $it" } ?: "") +
-            (vesBalance?.let { "\nSaldo leído: $it" } ?: "\nCuenta de respaldo; saldo pendiente de lectura.")
-        destinationAccountStatus.text = "Saldo Cuenta USD (0102****1605)" +
-            (usd?.let { "\nCuenta detectada en BDV: $it" } ?: "") +
-            (usdBalance?.let { "\nSaldo leído: $it" } ?: "\nCuenta de respaldo; saldo pendiente de lectura.")
+        originAccountStatus.text = "Saldo Cuenta Corriente: " +
+            (vesBalance ?: "esperando lectura de BDV…")
+        destinationAccountStatus.text = "Saldo Cuenta USD: " +
+            (usdBalance ?: "esperando lectura de BDV…")
     }
 
     private fun launchBdv() {
@@ -466,6 +454,7 @@ class MainActivity : Activity() {
             .remove("limit_usd")
             .remove("visible_balance_ves")
             .remove("visible_balance_usd")
+            .remove("visible_balance_updated_at")
             .remove("origin_account_match")
             .remove("destination_account_match")
             .putLong("session_token", getSharedPreferences("bdv_state", MODE_PRIVATE).getLong("session_token", 0L) + 1L)

@@ -1523,9 +1523,9 @@ class BdvAccessibilityService : AccessibilityService() {
                                             "; formulario=no."
                                         prefs.edit().putString("last_service_status", diagnostic).apply()
                                         if (divisas.size == 1 && !lastClickedTarget.equals("Divisas", ignoreCase = true)) {
-                                            dispatchOcrTap(divisas.first().boundingBox, "Divisas", bitmap.width, bitmap.height)
+                                            dispatchOcrTap(divisas.first().boundingBox, "Divisas", bitmap.width, bitmap.height, expectedPackage)
                                         } else if (lastClickedTarget.equals("Divisas", ignoreCase = true) && compra.size == 1) {
-                                            dispatchOcrTap(compra.first().boundingBox, "Compra", bitmap.width, bitmap.height)
+                                            dispatchOcrTap(compra.first().boundingBox, "Compra", bitmap.width, bitmap.height, expectedPackage)
                                         } else if (lastClickedTarget.equals("Divisas", ignoreCase = true) && compra.isEmpty()) {
                                             // El submenú puede estar desplegándose o BDV puede tardar
                                             // en habilitar Compra. Nunca volver a tocar Divisas aquí:
@@ -1615,7 +1615,8 @@ class BdvAccessibilityService : AccessibilityService() {
         bounds: android.graphics.Rect?,
         target: String,
         bitmapWidth: Int,
-        bitmapHeight: Int
+        bitmapHeight: Int,
+        expectedPackage: String
     ) {
         if (bounds == null || bounds.isEmpty || bitmapWidth <= 0 || bitmapHeight <= 0) return
         // OCR bounds are in screenshot pixels. Gesture coordinates use the
