@@ -38,6 +38,10 @@ class MainActivity : Activity() {
     private lateinit var commissionCheckBox: CheckBox
     private lateinit var bcvRate: EditText
     private lateinit var result: TextView
+    private lateinit var totalCompra: TextView
+    private lateinit var totalEquivalente: TextView
+    private lateinit var totalComision: TextView
+    private lateinit var totalSaldo: TextView
     private lateinit var rateStatus: TextView
     private lateinit var limitStatus: TextView
     private lateinit var automationStatus: TextView
@@ -111,14 +115,15 @@ class MainActivity : Activity() {
 
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            background = rounded(intArrayOf(Color.rgb(10, 61, 143), Color.rgb(14, 99, 201)), 18)
+            setPadding(dp(20), dp(14), dp(20), dp(14))
+            background = rounded(intArrayOf(Color.rgb(5, 72, 176), Color.rgb(0, 119, 238)), 22)
+            elevation = dp(3).toFloat()
         }
-        hero.addView(text("BDV  •  ASISTENTE", 12f, Color.WHITE, true))
-        hero.addView(text("Compra de divisas", 18f, Color.WHITE, true).apply {
-            setPadding(0, dp(2), 0, dp(1))
+        hero.addView(text("🇻🇪  BDV  •  ASISTENTE", 16f, Color.WHITE, true))
+        hero.addView(text("Compra de divisas", 28f, Color.WHITE, true).apply {
+            setPadding(0, dp(4), 0, dp(1))
         })
-        hero.addView(text("Configura monto, cuentas y datos.", 11f, Color.WHITE, false))
+        hero.addView(text("Configura monto, cuentas y datos.", 16f, Color.rgb(205, 226, 255), true))
         content.addView(hero, fullWidth())
 
         content.addView(space(3))
@@ -277,15 +282,40 @@ class MainActivity : Activity() {
         content.addView(space(8))
         val totalCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(6), dp(4), dp(6), dp(4))
-            background = rounded(intArrayOf(Color.rgb(11, 34, 74), Color.rgb(11, 34, 74)), 16, Color.rgb(184, 115, 20))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = rounded(intArrayOf(Color.rgb(5, 29, 68), Color.rgb(7, 35, 79)), 18, Color.rgb(20, 112, 205))
         }
-        totalCard.addView(text("TOTAL ESTIMADO", 12f, Color.rgb(255, 190, 92), true))
-        result = text("Actualiza la tasa y calcula el monto.", 16f, ink, true).apply {
-            setPadding(0, dp(3), 0, dp(4))
+        totalCard.addView(text("TOTAL ESTIMADO", 17f, Color.rgb(255, 197, 25), true))
+        totalCard.addView(text("Importe estimado en bolívares.", 14f, muted, true))
+        fun totalLine(label: String, color: Int): TextView {
+            val line = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(2), 0, dp(2))
+            }
+            val pill = TextView(this).apply {
+                text = label
+                textSize = 14f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                background = rounded(intArrayOf(color, color), 18)
+                setPadding(dp(10), dp(2), dp(10), dp(2))
+            }
+            val value = text("→  —", 16f, Color.WHITE, true).apply { setPadding(dp(12), 0, 0, 0) }
+            line.addView(pill, LinearLayout.LayoutParams(dp(150), ViewGroup.LayoutParams.WRAP_CONTENT))
+            line.addView(value, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            totalCard.addView(line, fullWidth())
+            return value
+        }
+        totalCompra = totalLine("Compra:", Color.rgb(0, 190, 94))
+        totalEquivalente = totalLine("Equivalente:", Color.rgb(0, 166, 230))
+        totalComision = totalLine("Comisión 0,5%:", Color.rgb(245, 126, 0))
+        totalSaldo = totalLine("Saldo requerido:", Color.rgb(220, 170, 0))
+        result = text("Actualiza la tasa y escribe el monto.", 13f, muted, false).apply {
+            setPadding(0, dp(3), 0, 0)
         }
         totalCard.addView(result)
-        totalCard.addView(text("Importe estimado en bolívares.", 10f, muted, false))
         content.addView(totalCard, fullWidth())
         // El total y la capacidad se recalculan automáticamente al actualizar
         // la tasa o cambiar el monto. No hacen falta botones manuales duplicados.
@@ -319,31 +349,33 @@ class MainActivity : Activity() {
                 launchBdv()
             }
         }
-        automationStatus = text("Estado del bot: esperando START.", 12f, Color.rgb(255, 190, 92), true).apply {
-            setPadding(dp(4), dp(6), dp(4), dp(6))
+        automationStatus = text("●  Estado del bot: esperando START.", 14f, Color.rgb(255, 205, 35), true).apply {
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = rounded(intArrayOf(Color.rgb(5, 29, 68), Color.rgb(5, 29, 68)), 14, Color.rgb(20, 112, 205))
         }
 
         content.addView(space(4))
         val note = text(
-            "USO SEGURO  ·  La app observa etiquetas visibles no editables. No lee claves, PIN, OTP ni datos biométricos; tampoco pulsa confirmar ni ejecuta compras. La huella y la confirmación permanecen bajo tu control. La tasa se consulta a través de BCV Today, un servicio independiente y no una API oficial del BCV.",
-            10f, muted, false
+            "🛡  USO SEGURO  ·  La app observa etiquetas visibles no editables. No lee claves, PIN, OTP ni datos biométricos; tampoco pulsa confirmar ni ejecuta compras. La huella y la confirmación permanecen bajo tu control. La tasa se consulta a través de BCV Today, un servicio independiente y no una API oficial del BCV.",
+            12f, Color.rgb(226, 238, 255), false
         )
-        note.setPadding(dp(3), dp(2), dp(3), dp(4))
+        note.setPadding(dp(12), dp(10), dp(12), dp(10))
+        note.background = rounded(intArrayOf(Color.rgb(5, 29, 68), Color.rgb(5, 29, 68)), 14, Color.rgb(20, 112, 205))
         content.addView(note, fullWidth())
 
         scroll.addView(content)
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(5), dp(10), dp(8))
+            setPadding(dp(12), dp(7), dp(12), dp(10))
             fitsSystemWindows = true
-            background = rounded(intArrayOf(Color.rgb(11, 34, 74), Color.rgb(11, 34, 74)), 0, Color.rgb(46, 95, 163))
+            background = rounded(intArrayOf(Color.rgb(5, 24, 56), Color.rgb(5, 24, 56)), 0, Color.rgb(20, 112, 205))
         }
         bottomBar.addView(automationStatus, fullWidth())
         startButton.apply {
-            textSize = 14f
+            textSize = 18f
             letterSpacing = 0.04f
-            minHeight = dp(54)
+            minHeight = dp(66)
             elevation = dp(5).toFloat()
             background = rounded(
                 intArrayOf(Color.rgb(14, 99, 201), Color.rgb(10, 61, 143)),
@@ -359,8 +391,8 @@ class MainActivity : Activity() {
 
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(12), dp(10), dp(12), dp(10))
-        background = rounded(intArrayOf(cardBlue, cardBlue), 14, Color.rgb(46, 95, 163))
+        setPadding(dp(16), dp(13), dp(16), dp(13))
+        background = rounded(intArrayOf(Color.rgb(5, 29, 68), Color.rgb(7, 35, 79)), 18, Color.rgb(20, 112, 205))
     }
 
     private fun sectionTitle(title: String, subtitle: String): View {
@@ -368,14 +400,14 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, dp(4))
         }
-        wrap.addView(text(title, 12f, Color.rgb(255, 190, 92), true))
-        wrap.addView(text(subtitle, 10f, Color.rgb(174, 194, 222), false).apply { setPadding(0, dp(2), 0, 0) })
+        wrap.addView(text(title, 17f, Color.rgb(255, 197, 25), true))
+        wrap.addView(text(subtitle, 14f, Color.rgb(190, 215, 247), true).apply { setPadding(0, dp(2), 0, 0) })
         return wrap
     }
 
     private fun text(value: String, size: Float, color: Int, bold: Boolean) = TextView(this).apply {
         text = value
-        textSize = size * 0.88f
+        textSize = size
         setTextColor(color)
         typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
         setLineSpacing(dp(2).toFloat(), 1f)
@@ -713,13 +745,12 @@ class MainActivity : Activity() {
             requested > detectedLimitUsd!! -> "\nEl monto supera el máximo vigente de BDV (${fmt.format(detectedLimitUsd!!)} USD); no se enviará."
             else -> "\nMonto dentro del límite detectado de BDV."
         }
-        result.text = buildString {
-            append("Compra: ${fmt.format(requested)} USD\n")
-            append("Equivalente: Bs. ${fmt.format(baseVes)}\n")
-            if (commissionEnabled) append("Comisión 0,5 %: Bs. ${fmt.format(feeVes)}\n")
-            append("Saldo requerido: Bs. ${fmt.format(totalVes)}")
-            append(warning)
-        }
+        totalCompra.text = "→  ${fmt.format(requested)} USD"
+        totalEquivalente.text = "→  Bs. ${fmt.format(baseVes)}"
+        totalComision.text = "→  Bs. ${fmt.format(feeVes)}"
+        totalComision.parent?.visibility = if (commissionEnabled) View.VISIBLE else View.GONE
+        totalSaldo.text = "→  Bs. ${fmt.format(totalVes)}"
+        result.text = warning.trim()
     }
 
     private fun isObserverEnabled(): Boolean {
