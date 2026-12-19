@@ -683,9 +683,8 @@ class BdvAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Invalida el máximo de la apertura anterior. probe_submitted=true evita
-     * que el flujo vuelva a enviar 500 USD; la siguiente cifra válida debe
-     * venir de la nueva lectura de "Monto máximo" publicada por BDV.
+     * Invalida el máximo anterior y permite una nueva prueba de 300/150 USD
+     * calculada con el saldo y la tasa vigentes en la siguiente apertura.
      */
     private fun flowResetForNewLimit(prefs: android.content.SharedPreferences) {
         prefs.edit()
@@ -933,6 +932,17 @@ class BdvAccessibilityService : AccessibilityService() {
                                     }
                                     val lines = result.textBlocks.flatMap { it.lines }
                                     val ocrMessage = result.text.lowercase()
+
+                                    if (ocrMessage.contains("excediste el límite de tu compra diaria") ||
+                                        ocrMessage.contains("excediste el limite de tu compra diaria")) {
+                                        prefs.edit().putBoolean("automation_active", false)
+                                            .putString("last_service_status", "BDV indicó que excediste el límite diario. Bot detenido; no se intentará otra compra.").apply()
+                                        updateFloatingButton()
+                                        Toast.makeText(this@BdvAccessibilityService,
+                                            "BDV indicó que excediste el límite diario. Bot detenido.",
+                                            Toast.LENGTH_LONG).show()
+                                        return@addOnSuccessListener
+                                    }
                                     if (ocrMessage.contains("mecanismo cerrado")) {
                                         if (!restartPending) {
                                             restartPending = true
