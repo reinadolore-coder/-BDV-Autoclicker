@@ -213,9 +213,14 @@ class BdvAccessibilityService : AccessibilityService() {
     }
 
     private fun updateFloatingButton() {
-        floatingStartButton?.text =
-            if (getSharedPreferences("bdv_state", MODE_PRIVATE)
-                    .getBoolean("automation_active", false)) "PAUSAR BOT" else "START"
+        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        val active = prefs.getBoolean("automation_active", false)
+        floatingStartButton?.text = if (active) "PAUSAR BOT" else "START"
+        floatingStartButton?.contentDescription = if (active) {
+            prefs.getString("last_service_status", "Automatización activa").orEmpty()
+        } else {
+            "Iniciar automatización BDV"
+        }
     }
 
     private fun dp(value: Int): Int =
@@ -566,25 +571,31 @@ class BdvAccessibilityService : AccessibilityService() {
             lastNavigationClickAt = 0L
         }
         val mechanismClosed = joined.contains("mecanismo cerrado")
-        val temporaryExchangeNotice = listOf(
-            "las operaciones cambiarias estarán disponibles más tarde",
-            "las operaciones cambiarias estaran disponibles mas tarde",
-            "intenta luego"
-        ).all { joined.contains(it) }
+        // Normalizar acentos antes de reconocer el aviso: BDV/Android puede
+        // entregar el mismo texto con o sin tildes y con saltos de línea.
+        val normalizedNoticeText = joined
+            .replace('á', 'a').replace('é', 'e').replace('í', 'i')
+            .replace('ó', 'o').replace('ú', 'u')
+        val temporaryExchangeNotice =
+            normalizedNoticeText.contains("las operaciones cambiarias estaran disponibles mas tarde") ||
+                (normalizedNoticeText.contains("operaciones cambiarias") &&
+                    normalizedNoticeText.contains("intenta luego"))
         val unexpectedError = joined.contains("error inesperado")
 
         if (temporaryExchangeNotice) {
-            // BDV cerró temporalmente Compra. Preparar el watcher para reanudar
-            // la vigilancia cuando desaparezca el aviso, sin repetir toques ciegos.
+            // El aviso es temporal: cerrar solo su Aceptar y mantener un sondeo
+            // real del menú. El watcher vuelve a revisar cada segundo y pulsa
+            // Compra únicamente cuando el control aparece habilitado.
             lastClickedTarget = "Divisas"
             lastActionKey = ""
             lastActionScreenSignature = ""
             compraEnableWatchActive = false
-            val status = "BDV cerró temporalmente Compra. Esperando que se habilite; revisión cada 1 s."
+            val status = "BDV cerró temporalmente Compra. Esperando y revisando cada 1 s."
             if (prefs.getString("last_service_status", "") != status) {
                 prefs.edit().putString("last_service_status", status).apply()
             }
             clickUniqueExactLabel(root, "Aceptar")
+            startCompraEnableWatch(packageName)
             updateFloatingButton()
             return
         }
