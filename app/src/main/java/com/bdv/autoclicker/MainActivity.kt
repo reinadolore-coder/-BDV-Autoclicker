@@ -42,6 +42,7 @@ class MainActivity : Activity() {
     private lateinit var limitStatus: TextView
     private lateinit var automationStatus: TextView
     private lateinit var balancesStatus: TextView
+    private lateinit var accountCardView: View
     private lateinit var calculateButton: Button
     private var detectedLimitUsd: Double? = null
     private var rateVerifiedToday = false
@@ -188,6 +189,8 @@ class MainActivity : Activity() {
         // Un solo bloque con los saldos reales de la sesión BDV actual.
         content.addView(space(5))
         val accountCard = card()
+        accountCardView = accountCard
+        accountCard.visibility = View.GONE
         accountCard.addView(sectionTitle("SALDOS Y DISPONIBILIDAD", "Importes leídos directamente de BDV"))
         balancesStatus = text(
             "Bolívares: esperando lectura de BDV…\nDólares: esperando lectura de BDV…\nDisponibilidad: esperando saldos y tasa vigente.",
@@ -438,6 +441,7 @@ class MainActivity : Activity() {
             .remove("visible_balance_ves")
             .remove("visible_balance_usd")
             .remove("visible_balance_updated_at")
+            .putBoolean("bdv_logged_in", false)
             .remove("origin_account_match")
             .remove("destination_account_match")
             .putLong("session_token", getSharedPreferences("bdv_state", MODE_PRIVATE).getLong("session_token", 0L) + 1L)
@@ -513,7 +517,7 @@ class MainActivity : Activity() {
             ?.takeIf { it.isFinite() && it > 0 }
         val capacity = usdCapacity?.let { minOf(it, bankLimit ?: it) }
         balancesStatus.text = buildString {
-            append("Saldo en bolívares: ").append(vesLabel ?: "pendiente de lectura").append("\\n")
+            append("Saldo en bolívares: ").append(vesLabel ?: "pendiente de lectura").append("\n")
             append("Saldo en dólares: ").append(usdLabel ?: "pendiente de lectura").append("\\n")
             append("Disponibilidad para comprar: ")
             if (capacity != null) {
@@ -525,8 +529,11 @@ class MainActivity : Activity() {
             } else {
                 append("falta una tasa BCV válida para calcularla")
             }
-            if (freshness.isNotBlank()) append("\\n").append(freshness)
+            if (freshness.isNotBlank()) append("\n").append(freshness)
         }
+        val loggedIn = prefs.getBoolean("bdv_logged_in", false)
+        val balancesRead = !vesLabel.isNullOrBlank() && !usdLabel.isNullOrBlank() && updatedAt > 0L
+        accountCardView.visibility = if (loggedIn && balancesRead) View.VISIBLE else View.GONE
     }
 
     private fun parseAmount(input: String): Double? {

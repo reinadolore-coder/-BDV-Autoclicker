@@ -502,6 +502,11 @@ class BdvAccessibilityService : AccessibilityService() {
             if (vesBalance != null) edit.putString("visible_balance_ves", vesBalance)
             if (usdBalance != null) edit.putString("visible_balance_usd", usdBalance)
             edit.putLong("visible_balance_updated_at", System.currentTimeMillis())
+            val currentVes = vesBalance ?: prefs.getString("visible_balance_ves", null)
+            val currentUsd = usdBalance ?: prefs.getString("visible_balance_usd", null)
+            if (!currentVes.isNullOrBlank() && !currentUsd.isNullOrBlank()) {
+                edit.putBoolean("bdv_logged_in", true)
+            }
             edit.apply()
         }
 
