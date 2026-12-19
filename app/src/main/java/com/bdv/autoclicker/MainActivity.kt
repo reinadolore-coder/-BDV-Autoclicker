@@ -261,6 +261,9 @@ class MainActivity : Activity() {
                             setTextColor(Color.WHITE)
                             setBackgroundColor(fieldBlue)
                             textSize = 13f
+                            isSingleLine = false
+                            maxLines = 4
+                            ellipsize = null
                             setPadding(dp(12), dp(10), dp(12), dp(10))
                         }
                     }
@@ -286,13 +289,44 @@ class MainActivity : Activity() {
             formChoiceCard.addView(space(5))
         }
         choiceRow("Destino de los fondos", "funds_destination", listOf(
-            "Selecciona una opción", "Honorarios Profesionales", "Pago de Servicios",
-            "Ahorro", "Inventario", "Cancelación de préstamos"
+            "Selecciona una opción",
+            "Materia prima",
+            "Sueldos y Salarios",
+            "Pago de Proveedores",
+            "Cancelación de préstamos",
+            "Ahorro",
+            "Inventario",
+            "Pago de Servicios",
+            "Honorarios Profesionales",
+            "Posición propia del Banco",
+            "Capital de trabajo",
+            "Mobiliario y equipos",
+            "Otros"
         ))
         choiceRow("Actividades económicas", "economic_activity", listOf(
-            "Selecciona una opción", "Alojamiento y servicios de comida",
-            "Información y comunicación", "Actividades inmobiliarias",
-            "Actividades financieras y de seguros", "Comercio al por mayor y al por menor"
+            "Selecciona una opción",
+            "Agricultura, Silvicultura y pesca",
+            "Explotación de minas y canteras",
+            "Industrias Manufactureras",
+            "Suministro de electricidad, gas, vapor y aire acondicionado",
+            "Suministro de agua; alcantarillado, gestión de desechos y actividades de saneamiento",
+            "Construcción",
+            "Comercio al por mayor y al por menor; reparación de los vehículos de motor y de las motocicletas",
+            "Transporte y almacenamiento",
+            "Alojamiento y servicios de comida",
+            "Información y comunicación",
+            "Actividades financieras y de seguros",
+            "Actividades inmobiliarias",
+            "Actividades profesionales, científicas y técnicas",
+            "Actividades administrativas y servicios de apoyo",
+            "Administración pública y defensa; planes de seguridad social de afiliación obligatoria",
+            "Enseñanza",
+            "Servicios sociales y relacionados con la Salud humana",
+            "Artes, entretenimiento y recreación",
+            "Otras actividades de servicio",
+            "Actividades de los hogares en calidad de empleadores, actividades indiferenciadas de producción de bienes y servicios de los hogares para uso propio",
+            "Actividades de organizaciones y órganos extraterritoriales",
+            "No aplica (Únicamente para clientes Personas Naturales)"
         ))
         middleCards.addView(formChoiceCard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         content.addView(middleCards, fullWidth())
