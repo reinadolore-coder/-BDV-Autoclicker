@@ -115,7 +115,7 @@ class MainActivity : Activity() {
 
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(9), dp(14), dp(9))
+            setPadding(dp(11), dp(6), dp(11), dp(6))
             background = rounded(intArrayOf(Color.rgb(5, 72, 176), Color.rgb(0, 119, 238)), 22)
             elevation = dp(3).toFloat()
         }
@@ -129,7 +129,7 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         })
-        hero.addView(text("Compra de divisas", 22f, Color.WHITE, true).apply {
+        hero.addView(text("Compra de divisas", 19f, Color.WHITE, true).apply {
             setPadding(0, dp(2), 0, 0)
         })
         hero.addView(text("Configura monto, cuentas y datos.", 12f, Color.rgb(205, 226, 255), true))
@@ -137,7 +137,7 @@ class MainActivity : Activity() {
 
         content.addView(space(3))
         val topCards = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.TOP
         }
         val rateCard = card()
@@ -158,9 +158,13 @@ class MainActivity : Activity() {
             setPadding(0, dp(5), 0, dp(2))
         }
         rateCard.addView(rateStatus)
-        rateCard.addView(actionButton("Actualizar tasa", amber) { fetchBcvRate() }, fullWidth())
-        topCards.addView(rateCard, fullWidth())
-        topCards.addView(space(8))
+        rateCard.addView(actionButton("Actualizar tasa", cyan) { fetchBcvRate() }.apply {
+            textSize = 14f
+            minHeight = dp(38)
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+        }, fullWidth())
+        topCards.addView(rateCard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        topCards.addView(space(6).apply { layoutParams = LinearLayout.LayoutParams(dp(6), 1) })
 
         val amountCard = card()
         amountCard.addView(sectionTitle("MONTO A COMPRAR · USD", "Se enviará el monto indicado, sujeto a saldo y límite BDV.", green))
@@ -211,11 +215,15 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, dp(2))
         }
         amountCard.addView(limitStatus)
-        topCards.addView(amountCard, fullWidth())
+        topCards.addView(amountCard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         content.addView(topCards, fullWidth())
 
-        // Un solo bloque con los saldos reales de la sesión BDV actual.
+        // Saldos y datos del formulario comparten una fila compacta.
         content.addView(space(5))
+        val middleCards = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+        }
         val accountCard = card()
         accountCardView = accountCard
         accountCard.visibility = View.GONE
@@ -225,9 +233,8 @@ class MainActivity : Activity() {
             12f, muted, false
         ).apply { setPadding(dp(2), dp(5), dp(2), dp(2)) }
         accountCard.addView(balancesStatus, fullWidth())
-        content.addView(accountCard, fullWidth())
-        content.addView(space(8))
-
+        middleCards.addView(accountCard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        
         // Dos listas preconfiguradas que corresponden exactamente a los campos
         // del formulario grande de BDV. Se eligen aquí una sola vez y el servicio
         // usa estos valores guardados al llegar a cada desplegable.
@@ -287,7 +294,8 @@ class MainActivity : Activity() {
             "Información y comunicación", "Actividades inmobiliarias",
             "Actividades financieras y de seguros", "Comercio al por mayor y al por menor"
         ))
-        content.addView(formChoiceCard, fullWidth())
+        middleCards.addView(formChoiceCard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        content.addView(middleCards, fullWidth())
         content.addView(space(4))
         val totalCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -404,7 +412,7 @@ class MainActivity : Activity() {
 
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(13), dp(16), dp(13))
+        setPadding(dp(10), dp(7), dp(10), dp(7))
         background = rounded(intArrayOf(Color.rgb(5, 29, 68), Color.rgb(7, 35, 79)), 18, Color.rgb(20, 112, 205))
     }
 
@@ -444,9 +452,9 @@ class MainActivity : Activity() {
         }
         background = rounded(intArrayOf(upper, lower), 14, Color.rgb(75, 125, 190))
         stateListAnimator = null
-        minHeight = dp(44)
-        elevation = dp(2).toFloat()
-        setPadding(dp(10), dp(4), dp(10), dp(4))
+        minHeight = dp(36)
+        elevation = dp(1).toFloat()
+        setPadding(dp(7), dp(2), dp(7), dp(2))
         setOnClickListener { action() }
     }
 
