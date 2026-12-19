@@ -586,7 +586,32 @@ class BdvAccessibilityService : AccessibilityService() {
             normalizedNoticeText.contains("las operaciones cambiarias estaran disponibles mas tarde") ||
                 (normalizedNoticeText.contains("operaciones cambiarias") &&
                     normalizedNoticeText.contains("intenta luego"))
+        // BDV can close the Compra submenu immediately after showing
+        // "operación cerrada". Treat that notice as the end of this menu
+        // attempt: dismiss it, release the Divisas latch and let the normal
+        // navigation loop tap Divisas again when the root menu reappears.
+        val operationClosedNotice =
+            normalizedNoticeText.contains("operacion cerrada") ||
+                normalizedNoticeText.contains("operacion esta cerrada") ||
+                normalizedNoticeText.contains("operacion se encuentra cerrada")
         val unexpectedError = joined.contains("error inesperado")
+
+        if (operationClosedNotice) {
+            compraEnableWatchActive = false
+            lastClickedTarget = ""
+            lastActionKey = ""
+            lastActionScreenSignature = ""
+            lastOcrTapTarget = ""
+            lastOcrTapAt = 0L
+            lastNavigationClickAt = 0L
+            prefs.edit().putString(
+                "last_service_status",
+                "BDV indicó Operación cerrada; cerrando aviso y volviendo a desplegar Divisas."
+            ).apply()
+            clickUniqueExactLabel(root, "Aceptar")
+            updateFloatingButton()
+            return
+        }
 
         if (temporaryExchangeNotice) {
             // El aviso es temporal: cerrar solo su Aceptar y mantener un sondeo
