@@ -51,7 +51,10 @@ class MainActivity : Activity() {
     private val ink = Color.rgb(231, 240, 250)
     private val muted = Color.rgb(166, 190, 214)
     private val pale = Color.rgb(7, 25, 45)
-    private val green = cyan
+    private val cardBlue = Color.rgb(18, 47, 73)
+    private val fieldBlue = Color.rgb(24, 61, 91)
+    private val fieldText = Color.rgb(18, 35, 51)
+    private val green = Color.rgb(118, 220, 164)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,7 +69,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            setPadding(dp(5), dp(3), dp(5), dp(5))
+            setPadding(dp(8), dp(10), dp(8), dp(8))
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -74,28 +77,28 @@ class MainActivity : Activity() {
 
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(5), dp(8), dp(5))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
             background = rounded(intArrayOf(navy, Color.rgb(35, 53, 75)), 20)
         }
-        hero.addView(text("BDV  •  ASISTENTE", 13f, Color.rgb(177, 216, 255), true))
-        hero.addView(text("Compra de divisas", 18f, Color.WHITE, true).apply {
+        hero.addView(text("BDV  •  ASISTENTE", 12f, Color.rgb(177, 216, 255), true))
+        hero.addView(text("Compra de divisas", 20f, Color.WHITE, true).apply {
             setPadding(0, dp(4), 0, dp(2))
         })
-        hero.addView(text("Calcula tu compra con la tasa del día.", 12f, Color.rgb(224, 235, 250), false))
+        hero.addView(text("Configura el monto y tus cuentas.", 12f, Color.rgb(224, 235, 250), false))
         content.addView(hero, fullWidth())
 
-        content.addView(space(3))
+        content.addView(space(2))
         val rateCard = card()
         rateCard.addView(sectionTitle("TASA BCV DEL DÍA", "Actualización diaria"))
         bcvRate = EditText(this).apply {
             hint = "Esperando tasa de hoy…"
             inputType = 8194
             textSize = 12f
-            setTextColor(ink)
-            setHintTextColor(Color.LTGRAY)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(190, 205, 220))
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setSingleLine(true)
-            setPadding(dp(7), dp(2), dp(7), dp(2))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
             background = rounded(intArrayOf(Color.rgb(19, 51, 79), Color.rgb(19, 51, 79)), 14, Color.rgb(65, 104, 137))
         }
         rateCard.addView(bcvRate, fullWidth())
@@ -106,14 +109,15 @@ class MainActivity : Activity() {
         rateCard.addView(actionButton("Actualizar tasa", navy) { fetchBcvRate() }, fullWidth())
         content.addView(rateCard, fullWidth())
 
-        content.addView(space(5))
+        content.addView(space(3))
         val amountCard = card()
-        amountCard.addView(sectionTitle("MONTO QUE DESEAS COMPRAR (USD)", "Escribe aquí la cantidad exacta que quieres comprar. Al pulsar START, el bot colocará ese mismo monto en Divisas → Compra, siempre que el saldo y el límite vigente de BDV lo permitan."))
+        amountCard.addView(sectionTitle("MONTO A COMPRAR · USD", "Se enviará este mismo monto, sujeto a saldo y límite BDV."))
         amount = EditText(this).apply {
             hint = "Ejemplo: 300 USD"
             inputType = 8194
-            textSize = 15f
-            setTextColor(ink)
+            textSize = 16f
+            setTextColor(fieldText)
+            setHintTextColor(Color.GRAY)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setSingleLine(true)
             setPadding(dp(10), dp(7), dp(10), dp(7))
@@ -159,16 +163,16 @@ class MainActivity : Activity() {
         // accounts without embedding account numbers in the application.
         content.addView(space(5))
         val accountCard = card()
-        accountCard.addView(sectionTitle("CUENTAS BDV", "Opcional · últimos dígitos o texto identificador"))
+        accountCard.addView(sectionTitle("TUS CUENTAS BDV", "Cuentas que seleccionará el asistente"))
         val accountPrefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         val originAccount = EditText(this).apply {
-            hint = "Cuenta origen en bolívares"
+            hint = "Saldo Cuenta Corriente (01020097)"
             setSingleLine(true)
             textSize = 13f
             setTextColor(ink)
             setPadding(dp(9), dp(6), dp(9), dp(6))
             background = rounded(intArrayOf(Color.rgb(19, 51, 79), Color.rgb(19, 51, 79)), 12, Color.rgb(65, 104, 137))
-            setText(accountPrefs.getString("origin_account_match", "").orEmpty())
+            setText(accountPrefs.getString("origin_account_match", "Saldo Cuenta Corriente (01020097)").orEmpty().ifBlank { "Saldo Cuenta Corriente (01020097)" })
         }
         originAccount.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { }
@@ -179,13 +183,14 @@ class MainActivity : Activity() {
         })
         accountCard.addView(originAccount, fullWidth())
         val destinationAccount = EditText(this).apply {
-            hint = "Cuenta destino en dólares"
+            hint = "Saldo Cuenta USD (01021605)"
             setSingleLine(true)
             textSize = 13f
-            setTextColor(ink)
-            setPadding(dp(9), dp(6), dp(9), dp(6))
-            background = rounded(intArrayOf(Color.rgb(246, 249, 253), Color.rgb(246, 249, 253)), 12, Color.rgb(225, 232, 242))
-            setText(accountPrefs.getString("destination_account_match", "").orEmpty())
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(190, 205, 220))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, Color.rgb(65, 104, 137))
+            setText(accountPrefs.getString("destination_account_match", "Saldo Cuenta USD (01021605)").orEmpty().ifBlank { "Saldo Cuenta USD (01021605)" })
         }
         destinationAccount.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { }
@@ -201,10 +206,7 @@ class MainActivity : Activity() {
         // del formulario grande de BDV. Se eligen aquí una sola vez y el servicio
         // usa estos valores guardados al llegar a cada desplegable.
         val formChoiceCard = card()
-        formChoiceCard.addView(sectionTitle(
-            "DATOS DEL FORMULARIO BDV",
-            "Selecciona aquí las dos opciones que el agente colocará automáticamente después de las huellas."
-        ))
+        formChoiceCard.addView(sectionTitle("DATOS DEL FORMULARIO", "Se aplicarán después de las huellas."))
         fun choiceRow(title: String, key: String, options: List<String>) {
             formChoiceCard.addView(text(title, 12f, ink, true))
             val spinner = android.widget.Spinner(this).apply {
@@ -255,12 +257,12 @@ class MainActivity : Activity() {
             setPadding(dp(6), dp(4), dp(6), dp(4))
             background = rounded(intArrayOf(Color.rgb(12, 38, 64), Color.rgb(12, 38, 64)), 20, Color.rgb(50, 83, 113))
         }
-        totalCard.addView(text("TOTAL ESTIMADO", 11f, muted, true))
+        totalCard.addView(text("TOTAL ESTIMADO", 12f, Color.rgb(255, 211, 79), true))
         result = text("Actualiza la tasa y calcula el monto.", 16f, ink, true).apply {
             setPadding(0, dp(3), 0, dp(4))
         }
         totalCard.addView(result)
-        totalCard.addView(text("Estimación sin reservar comisión. BDV determina si aplica cargos y el importe final.", 10f, muted, false))
+        totalCard.addView(text("Importe estimado en bolívares.", 10f, Color.rgb(207, 220, 233), false))
         content.addView(totalCard, fullWidth())
         content.addView(space(5))
         val quickActions = LinearLayout(this).apply {
@@ -333,8 +335,8 @@ class MainActivity : Activity() {
 
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(6), dp(4), dp(6), dp(4))
-        background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 20, Color.rgb(226, 234, 244))
+        setPadding(dp(10), dp(8), dp(10), dp(8))
+        background = rounded(intArrayOf(cardBlue, cardBlue), 16, Color.rgb(48, 83, 112))
     }
 
     private fun sectionTitle(title: String, subtitle: String): View {
@@ -342,14 +344,14 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, dp(4))
         }
-        wrap.addView(text(title, 11f, blue, true))
-        wrap.addView(text(subtitle, 11f, muted, false).apply { setPadding(0, dp(3), 0, 0) })
+        wrap.addView(text(title, 12f, Color.rgb(255, 211, 79), true))
+        wrap.addView(text(subtitle, 10f, Color.rgb(207, 220, 233), false).apply { setPadding(0, dp(3), 0, 0) })
         return wrap
     }
 
     private fun text(value: String, size: Float, color: Int, bold: Boolean) = TextView(this).apply {
         text = value
-        textSize = size * 0.76f
+        textSize = size * 0.88f
         setTextColor(color)
         typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
         setLineSpacing(dp(2).toFloat(), 1f)
@@ -360,7 +362,7 @@ class MainActivity : Activity() {
         isAllCaps = false
         textSize = 10f
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        setTextColor(Color.WHITE)
+        setTextColor(if (color == cyan || color == blue) navy else Color.WHITE)
         background = rounded(intArrayOf(color, color), 14)
         stateListAnimator = null
         minHeight = dp(36)
