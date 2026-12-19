@@ -60,6 +60,8 @@ class BdvAccessibilityService : AccessibilityService() {
     // Desired currency is inferred from the BDV field label, never from a hardcoded account number.
     private var pendingAccountKind: String? = null
     private var pendingFormChoiceKey: String? = null
+    private var pendingFormChoiceAt = 0L
+    private val completedFormChoices = mutableSetOf<String>()
     private var lastDeviceBlockNotice = ""
     private var overlayWindowManager: WindowManager? = null
     private var floatingStartButton: Button? = null
@@ -417,6 +419,38 @@ class BdvAccessibilityService : AccessibilityService() {
 
         collect(root)
         val joined = labels.joinToString(" ").lowercase()
+
+        // Cierre de sesión / pantalla de login de BDV: borrar los saldos guardados
+        // de la cuenta en bolívares y en dólares para no mostrar datos viejos.
+        val joinedPlain = java.text.Normalizer.normalize(joined, java.text.Normalizer.Form.NFD)
+            .replace(Regex("""\p{Mn}+"""), "")
+        val bdvHasBalanceHeading = joinedPlain.contains("saldo cuenta") || joinedPlain.contains("saldo disponible")
+        val bdvLoginScreen = !bdvHasBalanceHeading && (
+            listOf(
+                "olvidaste tu contrasena", "olvide mi contrasena", "olvidaste tu usuario",
+                "sesion expirada", "sesion ha expirado", "tu sesion expiro", "sesion finalizada",
+                "cerraste sesion", "has cerrado sesion", "cierre de sesion exitoso", "hasta pronto"
+            ).any { joinedPlain.contains(it) } ||
+                labels.any {
+                    val l = java.text.Normalizer.normalize(it.trim().lowercase(), java.text.Normalizer.Form.NFD)
+                        .replace(Regex("""\p{Mn}+"""), "")
+                    l == "iniciar sesion" || l == "ingresar" || l == "entrar" || l == "contrasena"
+                }
+            )
+        if (bdvLoginScreen && (prefs.getBoolean("bdv_logged_in", false) ||
+                prefs.getString("visible_balance_ves", null) != null ||
+                prefs.getString("visible_balance_usd", null) != null)) {
+            prefs.edit()
+                .remove("visible_balance_ves")
+                .remove("visible_balance_usd")
+                .remove("visible_balance_updated_at")
+                .remove("limit_text")
+                .remove("limit_usd")
+                .putBoolean("bdv_logged_in", false)
+                .putString("last_service_status", "Sesión BDV cerrada: saldos borrados.")
+                .apply()
+        }
+        if (bdvLoginScreen) return
 
         // A transaction receipt/detail is not a navigation screen. BDV can leave
         // the account carousel visible behind this sheet; never tap through it.
@@ -828,36 +862,50 @@ class BdvAccessibilityService : AccessibilityService() {
                     "Actividad económica", "Actividad economica"
                 )
             )
+            fun plain(v: String) = java.text.Normalizer.normalize(v.trim().trimEnd(':').lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+                .replace(Regex("""\p{Mn}+"""), "").replace(Regex("""\s+"""), " ")
+            val secondFormVisible = configuredChoices.any { (_, sel) -> sel.any { s0 -> labels.any { plain(it) == plain(s0) } } }
+            if (!secondFormVisible && pendingFormChoiceKey == null) completedFormChoices.clear()
+            // Si la lista no mostró la opción en 4 s, volver a abrirla.
+            if (pendingFormChoiceKey != null && System.currentTimeMillis() - pendingFormChoiceAt > 4000L) {
+                pendingFormChoiceKey = null
+            }
             val pendingChoice = pendingFormChoiceKey
             if (pendingChoice == null) {
                 val choice = configuredChoices.firstOrNull { (key, selectorLabels) ->
+                    key !in completedFormChoices &&
                     !prefs.getString(key, "").orEmpty().isBlank() &&
                         selectorLabels.any { selector ->
-                            labels.any { it.trim().trimEnd(':').equals(selector, true) }
+                            labels.any { plain(it) == plain(selector) }
                         }
                 }
                 if (choice != null) {
                     val (key, selectorLabels) = choice
-                    val selector = selectorLabels.firstOrNull { wanted ->
-                        labels.any { it.trim().trimEnd(':').equals(wanted, true) }
-                    }
-                    if (selector != null && clickUniqueExactLabel(root, selector)) {
-                        pendingFormChoiceKey = key
-                        val fieldName = if (key == "funds_destination") "Destino de los fondos" else "Actividad económica"
-                        prefs.edit().putString(
-                            "last_service_status",
-                            "Lista $fieldName abierta; buscando la opción exacta configurada."
-                        ).apply()
+                    val configuredValue = prefs.getString(key, "").orEmpty()
+                    // Si el campo ya muestra la opción configurada, no reabrir la lista.
+                    if (labels.any { plain(it) == plain(configuredValue) }) {
+                        completedFormChoices.add(key)
+                    } else {
+                        val selector = labels.firstOrNull { l -> selectorLabels.any { plain(l) == plain(it) } }
+                        if (selector != null && clickUniqueExactLabel(root, selector)) {
+                            pendingFormChoiceKey = key
+                            pendingFormChoiceAt = System.currentTimeMillis()
+                            val fieldName = if (key == "funds_destination") "Destino de los fondos" else "Actividad económica"
+                            prefs.edit().putString(
+                                "last_service_status",
+                                "Lista $fieldName abierta; buscando la opción configurada."
+                            ).apply()
+                        }
                     }
                 }
             } else {
                 val configuredValue = prefs.getString(pendingChoice, "").orEmpty().trim()
-                val exactOption = labels.firstOrNull {
-                    it.trim().trimEnd(':').equals(configuredValue, ignoreCase = true)
-                }
+                val exactOption = labels.firstOrNull { plain(it) == plain(configuredValue) }
+                    ?: labels.firstOrNull { plain(it).contains(plain(configuredValue)) && plain(it).length <= plain(configuredValue).length + 15 }
                 if (configuredValue.isNotBlank() && exactOption != null &&
                     clickUniqueExactLabel(root, exactOption)) {
                     pendingFormChoiceKey = null
+                    completedFormChoices.add(pendingChoice)
                     prefs.edit().putString(
                         "last_service_status",
                         "Opción seleccionada en formulario BDV: $configuredValue."
@@ -2296,9 +2344,16 @@ class BdvAccessibilityService : AccessibilityService() {
         }
         find(root)
         if (candidates.size == 1) {
-            val clicked = candidates.values.first().performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            // BDV ignora el clic de accesibilidad en varios controles: enviar un
+            // toque real en el centro del control y usar el clic solo de respaldo.
+            val node = candidates.values.first()
+            val r = android.graphics.Rect()
+            node.getBoundsInScreen(r)
+            val tapped = !r.isEmpty && r.width() > 0 && r.height() > 0 &&
+                sendTap(r.exactCenterX(), r.exactCenterY())
+            val clicked = tapped || node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
-                .putString("last_service_status", if (clicked) "Clic de accesibilidad ejecutado: $target." else "Android rechazó el clic de accesibilidad: $target.")
+                .putString("last_service_status", if (clicked) "Toque ejecutado: $target." else "Android rechazó el toque: $target.")
                 .apply()
             return clicked
         }
