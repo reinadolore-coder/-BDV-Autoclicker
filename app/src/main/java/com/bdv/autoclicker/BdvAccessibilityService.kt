@@ -1387,7 +1387,9 @@ class BdvAccessibilityService : AccessibilityService() {
 
     private fun requestOcrNavigation(expectedPackage: String, allowNavigationTaps: Boolean = true) {
         val now = System.currentTimeMillis()
-        if (ocrInFlight || now - lastOcrTapAt < 900 || now - lastScreenshotRequestAt < 2600) return
+        // La navegación Divisas -> Compra se vigila principalmente por accesibilidad
+        // cada 500 ms. OCR queda como respaldo, sin imponer una pausa fija de 2,6 s.
+        if (ocrInFlight || now - lastOcrTapAt < 500 || now - lastScreenshotRequestAt < 900) return
         lastScreenshotRequestAt = now
         ocrInFlight = true
         try {
@@ -1524,15 +1526,26 @@ class BdvAccessibilityService : AccessibilityService() {
                                             dispatchOcrTap(divisas.first().boundingBox, "Divisas", bitmap.width, bitmap.height)
                                         } else if (lastClickedTarget.equals("Divisas", ignoreCase = true) && compra.size == 1) {
                                             dispatchOcrTap(compra.first().boundingBox, "Compra", bitmap.width, bitmap.height)
-                                        } else if (divisas.size == 1 && lastClickedTarget.equals("Divisas", ignoreCase = true) && compra.isEmpty()) {
-                                            dispatchOcrTap(divisas.first().boundingBox, "Divisas", bitmap.width, bitmap.height)
+                                        } else if (lastClickedTarget.equals("Divisas", ignoreCase = true) && compra.isEmpty()) {
+                                            // El submenú puede estar desplegándose o BDV puede tardar
+                                            // en habilitar Compra. Nunca volver a tocar Divisas aquí:
+                                            // ese toque lo cerraría y reiniciaría el ciclo.
+                                            startCompraEnableWatch(expectedPackage)
+                                            mainHandler.postDelayed({
+                                                val currentPackage = rootInActiveWindow?.packageName?.toString()
+                                                if (prefs.getBoolean("automation_active", false) &&
+                                                    lastClickedTarget.equals("Divisas", ignoreCase = true) &&
+                                                    isExpectedBdvWindow(currentPackage, expectedPackage)) {
+                                                    requestOcrNavigation(expectedPackage, allowNavigationTaps)
+                                                }
+                                            }, 650L)
                                         } else if (divisas.isEmpty() && compra.isEmpty()) {
                                             mainHandler.postDelayed({
                                                 val currentPackage = rootInActiveWindow?.packageName?.toString()
                                                 if (prefs.getBoolean("automation_active", false) && isExpectedBdvWindow(currentPackage, expectedPackage)) {
                                                     requestOcrNavigation(expectedPackage, allowNavigationTaps)
                                                 }
-                                            }, 2800L)
+                                            }, 900L)
                                         }
                                     } else if (allowNavigationTaps) {
                                         prefs.edit().putString("last_service_status",
@@ -1650,15 +1663,10 @@ class BdvAccessibilityService : AccessibilityService() {
                     // A successful dispatch is not proof that BDV opened the menu.
                     // If no accessibility event follows, inspect again and retry
                     // the exact visible label rather than leaving START stuck.
-                    mainHandler.postDelayed({
-                        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
-                        val activePackage = rootInActiveWindow?.packageName?.toString()
-                        if (prefs.getBoolean("automation_active", false) &&
-                            lastClickedTarget.equals("Divisas", ignoreCase = true) &&
-                            isExpectedBdvWindow(activePackage, prefs.getString("bdv_package", "").orEmpty())) {
-                            prefs.getString("bdv_package", null)?.let { requestOcrNavigation(it) }
-                        }
-                    }, 3200L)
+                    // Vigilar el submenú desde el mismo instante del toque.
+                    // El sondeo de accesibilidad revisa cada 500 ms y pulsa Compra
+                    // cuando el rótulo aparece habilitado; no hace falta esperar 3,2 s.
+                    startCompraEnableWatch(expectedPackage)
                 }
             }
 
