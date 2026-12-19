@@ -518,7 +518,7 @@ class MainActivity : Activity() {
         val capacity = usdCapacity?.let { minOf(it, bankLimit ?: it) }
         balancesStatus.text = buildString {
             append("Saldo en bolívares: ").append(vesLabel ?: "pendiente de lectura").append("\n")
-            append("Saldo en dólares: ").append(usdLabel ?: "pendiente de lectura").append("\\n")
+            append("Saldo en dólares: ").append(usdLabel ?: "pendiente de lectura").append("\n")
             append("Disponibilidad para comprar: ")
             if (capacity != null) {
                 append(fmt.format(capacity)).append(" USD")
