@@ -604,7 +604,9 @@ class MainActivity : Activity() {
             }
             if (freshness.isNotBlank()) append("\n").append(freshness)
         }
-        accountCardView.visibility = if (updatedAt > 0L && (!vesLabel.isNullOrBlank() || !usdLabel.isNullOrBlank())) View.VISIBLE else View.GONE
+        // Mantener visible el bloque de saldos incluso mientras BDV termina de exponerlos.
+        // Así el usuario ve el estado real de lectura y no una sección que desaparece.
+        accountCardView.visibility = View.VISIBLE
     }
 
     private fun parseAmount(input: String): Double? {
