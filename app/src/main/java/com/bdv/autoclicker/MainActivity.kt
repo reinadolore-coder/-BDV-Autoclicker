@@ -115,15 +115,24 @@ class MainActivity : Activity() {
 
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(14), dp(20), dp(14))
+            setPadding(dp(14), dp(9), dp(14), dp(9))
             background = rounded(intArrayOf(Color.rgb(5, 72, 176), Color.rgb(0, 119, 238)), 22)
             elevation = dp(3).toFloat()
         }
-        hero.addView(text("🇻🇪  BDV  •  ASISTENTE", 16f, Color.WHITE, true))
-        hero.addView(text("Compra de divisas", 28f, Color.WHITE, true).apply {
-            setPadding(0, dp(4), 0, dp(1))
+        val brand = android.text.SpannableString("◆ ◆ ◆  BDV  •  ASISTENTE")
+        brand.setSpan(android.text.style.ForegroundColorSpan(Color.rgb(255, 196, 35)), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        brand.setSpan(android.text.style.ForegroundColorSpan(Color.rgb(20, 125, 220)), 2, 3, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        brand.setSpan(android.text.style.ForegroundColorSpan(Color.rgb(220, 45, 65)), 4, 5, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        hero.addView(TextView(this).apply {
+            text = brand
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         })
-        hero.addView(text("Configura monto, cuentas y datos.", 16f, Color.rgb(205, 226, 255), true))
+        hero.addView(text("Compra de divisas", 22f, Color.WHITE, true).apply {
+            setPadding(0, dp(2), 0, 0)
+        })
+        hero.addView(text("Configura monto, cuentas y datos.", 12f, Color.rgb(205, 226, 255), true))
         content.addView(hero, fullWidth())
 
         content.addView(space(3))
@@ -154,7 +163,7 @@ class MainActivity : Activity() {
         topCards.addView(space(8))
 
         val amountCard = card()
-        amountCard.addView(sectionTitle("MONTO A COMPRAR · USD", "Se enviará este mismo monto, sujeto a saldo y límite BDV."))
+        amountCard.addView(sectionTitle("MONTO A COMPRAR · USD", "Se enviará el monto indicado, sujeto a saldo y límite BDV.", green))
         amount = EditText(this).apply {
             hint = "Ejemplo: 300 USD"
             inputType = 8194
@@ -165,7 +174,7 @@ class MainActivity : Activity() {
             setSingleLine(true)
             setPadding(dp(10), dp(6), dp(10), dp(6))
             background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, Color.rgb(46, 95, 163))
-            minHeight = dp(46)
+            minHeight = dp(40)
         }
         amount.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { }
@@ -210,7 +219,7 @@ class MainActivity : Activity() {
         val accountCard = card()
         accountCardView = accountCard
         accountCard.visibility = View.GONE
-        accountCard.addView(sectionTitle("SALDOS Y DISPONIBILIDAD", "Importes leídos directamente de BDV"))
+        accountCard.addView(sectionTitle("SALDOS Y DISPONIBILIDAD", "Importes leídos directamente de BDV", green))
         balancesStatus = text(
             "Bolívares: esperando lectura de BDV…\nDólares: esperando lectura de BDV…\nDisponibilidad: esperando saldos y tasa vigente.",
             12f, muted, false
@@ -223,7 +232,7 @@ class MainActivity : Activity() {
         // del formulario grande de BDV. Se eligen aquí una sola vez y el servicio
         // usa estos valores guardados al llegar a cada desplegable.
         val formChoiceCard = card()
-        formChoiceCard.addView(sectionTitle("DATOS DEL FORMULARIO", "Se aplicarán después de las huellas."))
+        formChoiceCard.addView(sectionTitle("DATOS DEL FORMULARIO", "Se aplicarán después de la huella.", green))
         fun choiceRow(title: String, key: String, options: List<String>) {
             val accountPrefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
             formChoiceCard.addView(text(title, 12f, Color.WHITE, true))
@@ -279,14 +288,14 @@ class MainActivity : Activity() {
             "Actividades financieras y de seguros", "Comercio al por mayor y al por menor"
         ))
         content.addView(formChoiceCard, fullWidth())
-        content.addView(space(8))
+        content.addView(space(4))
         val totalCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             background = rounded(intArrayOf(Color.rgb(5, 29, 68), Color.rgb(7, 35, 79)), 18, Color.rgb(20, 112, 205))
         }
-        totalCard.addView(text("TOTAL ESTIMADO", 17f, Color.rgb(255, 197, 25), true))
-        totalCard.addView(text("Importe estimado en bolívares.", 14f, muted, true))
+        totalCard.addView(text("TOTAL ESTIMADO", 14f, Color.rgb(255, 197, 25), true))
+        totalCard.addView(text("Importe estimado en bolívares.", 11f, muted, true))
         fun totalLine(label: String, color: Int): TextView {
             val line = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -355,19 +364,23 @@ class MainActivity : Activity() {
         }
 
         content.addView(space(4))
-        val note = text(
-            "🛡  USO SEGURO  ·  La app observa etiquetas visibles no editables. No lee claves, PIN, OTP ni datos biométricos; tampoco pulsa confirmar ni ejecuta compras. La huella y la confirmación permanecen bajo tu control. La tasa se consulta a través de BCV Today, un servicio independiente y no una API oficial del BCV.",
-            12f, Color.rgb(226, 238, 255), false
-        )
-        note.setPadding(dp(12), dp(10), dp(12), dp(10))
-        note.background = rounded(intArrayOf(Color.rgb(5, 29, 68), Color.rgb(5, 29, 68)), 14, Color.rgb(20, 112, 205))
+        val note = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = rounded(intArrayOf(Color.rgb(5, 29, 68), Color.rgb(5, 29, 68)), 12, Color.rgb(20, 112, 205))
+        }
+        note.addView(text("🛡  USO SEGURO", 12f, Color.rgb(255, 197, 25), true))
+        note.addView(text(
+            "La app observa etiquetas visibles no editables. No lee claves, PIN, OTP ni datos biométricos; tampoco pulsa confirmar ni ejecuta compras. La huella y la confirmación permanecen bajo tu control. La tasa se consulta a través de BCV Today, un servicio independiente y no una API oficial del BCV.",
+            10f, Color.rgb(255, 220, 130), false
+        ))
         content.addView(note, fullWidth())
 
         scroll.addView(content)
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(7), dp(12), dp(10))
+            setPadding(dp(10), dp(4), dp(10), dp(6))
             fitsSystemWindows = true
             background = rounded(intArrayOf(Color.rgb(5, 24, 56), Color.rgb(5, 24, 56)), 0, Color.rgb(20, 112, 205))
         }
@@ -375,7 +388,7 @@ class MainActivity : Activity() {
         startButton.apply {
             textSize = 18f
             letterSpacing = 0.04f
-            minHeight = dp(66)
+            minHeight = dp(52)
             elevation = dp(5).toFloat()
             background = rounded(
                 intArrayOf(Color.rgb(14, 99, 201), Color.rgb(10, 61, 143)),
@@ -395,13 +408,13 @@ class MainActivity : Activity() {
         background = rounded(intArrayOf(Color.rgb(5, 29, 68), Color.rgb(7, 35, 79)), 18, Color.rgb(20, 112, 205))
     }
 
-    private fun sectionTitle(title: String, subtitle: String): View {
+    private fun sectionTitle(title: String, subtitle: String, subtitleColor: Int = Color.rgb(190, 215, 247)): View {
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, dp(4))
+            setPadding(0, 0, 0, dp(2))
         }
-        wrap.addView(text(title, 17f, Color.rgb(255, 197, 25), true))
-        wrap.addView(text(subtitle, 14f, Color.rgb(190, 215, 247), true).apply { setPadding(0, dp(2), 0, 0) })
+        wrap.addView(text(title, 14f, Color.rgb(255, 197, 25), true))
+        wrap.addView(text(subtitle, 11f, subtitleColor, true).apply { setPadding(0, dp(1), 0, 0) })
         return wrap
     }
 
