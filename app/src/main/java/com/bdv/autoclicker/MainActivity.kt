@@ -1,6 +1,7 @@
 package com.bdv.autoclicker
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Color
@@ -44,12 +45,12 @@ class MainActivity : Activity() {
     private val fmt = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
     private val rateEndpoint = "https://bcv.today/api/v1/rate.json"
 
-    private val navy = Color.rgb(12, 27, 53)
-    private val blue = Color.rgb(47, 68, 94)
-    private val cyan = Color.rgb(28, 150, 145)
-    private val ink = Color.rgb(27, 42, 65)
-    private val muted = Color.rgb(105, 120, 143)
-    private val pale = Color.rgb(244, 247, 252)
+    private val navy = Color.rgb(7, 25, 45)
+    private val blue = Color.rgb(246, 205, 74)
+    private val cyan = Color.rgb(218, 174, 45)
+    private val ink = Color.rgb(231, 240, 250)
+    private val muted = Color.rgb(166, 190, 214)
+    private val pale = Color.rgb(7, 25, 45)
     private val green = cyan
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -95,7 +96,7 @@ class MainActivity : Activity() {
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setSingleLine(true)
             setPadding(dp(7), dp(2), dp(7), dp(2))
-            background = rounded(intArrayOf(Color.rgb(246, 249, 253), Color.rgb(246, 249, 253)), 14, Color.rgb(225, 232, 242))
+            background = rounded(intArrayOf(Color.rgb(19, 51, 79), Color.rgb(19, 51, 79)), 14, Color.rgb(65, 104, 137))
         }
         rateCard.addView(bcvRate, fullWidth())
         rateStatus = text("Consultando la tasa vigente…", 12f, muted, false).apply {
@@ -166,7 +167,7 @@ class MainActivity : Activity() {
             textSize = 13f
             setTextColor(ink)
             setPadding(dp(9), dp(6), dp(9), dp(6))
-            background = rounded(intArrayOf(Color.rgb(246, 249, 253), Color.rgb(246, 249, 253)), 12, Color.rgb(225, 232, 242))
+            background = rounded(intArrayOf(Color.rgb(19, 51, 79), Color.rgb(19, 51, 79)), 12, Color.rgb(65, 104, 137))
             setText(accountPrefs.getString("origin_account_match", "").orEmpty())
         }
         originAccount.addTextChangedListener(object : TextWatcher {
@@ -196,37 +197,70 @@ class MainActivity : Activity() {
         accountCard.addView(destinationAccount, fullWidth())
         content.addView(accountCard, fullWidth())
 
-        // Estas selecciones son datos declarados por la persona; nunca se
-        // inventan valores para los campos de destino o actividad económica.
+        // Selectores visibles en la pantalla principal, equivalentes a los
+        // desplegables de configuración. Las opciones se guardan por usuario.
         val formChoiceCard = card()
         formChoiceCard.addView(sectionTitle(
             "DATOS DEL FORMULARIO BDV",
-            "Escribe el texto exacto que quieres seleccionar en cada lista. Si lo dejas vacío, el bot no inventa una opción."
+            "Selecciona cada opción. El botón + permite añadir el texto exacto que aparezca en tu BDV."
         ))
-        fun configuredChoice(key: String, hintText: String): EditText {
-            val field = EditText(this).apply {
-                hint = hintText
-                setSingleLine(true)
-                textSize = 12f
-                setTextColor(ink)
-                setPadding(dp(9), dp(6), dp(9), dp(6))
-                background = rounded(intArrayOf(Color.rgb(246, 249, 253), Color.rgb(246, 249, 253)), 12, Color.rgb(225, 232, 242))
-                setText(accountPrefs.getString(key, "").orEmpty())
+        fun choiceRow(title: String, key: String, options: List<String>) {
+            formChoiceCard.addView(text(title, 12f, ink, true))
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
             }
-            field.addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { }
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    accountPrefs.edit().putString(key, s?.toString()?.trim().orEmpty()).apply()
-                }
-                override fun afterTextChanged(s: Editable?) { }
-            })
-            return field
+            val spinner = android.widget.Spinner(this).apply {
+                adapter = android.widget.ArrayAdapter(
+                    this@MainActivity,
+                    android.R.layout.simple_spinner_dropdown_item,
+                    options
+                )
+                val saved = accountPrefs.getString(key, "").orEmpty()
+                val index = options.indexOfFirst { it.equals(saved, true) }
+                setSelection(if (index >= 0) index else 0)
+                background = rounded(intArrayOf(Color.rgb(21, 54, 83), Color.rgb(21, 54, 83)), 12, Color.rgb(65, 104, 137))
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                setOnItemSelectedListener(object : android.widget.AdapterView.OnItemSelectedListener {
+                    override fun onNothingSelected(parent: android.widget.AdapterView<*>?) { }
+                    override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                        val selected = options.getOrNull(position).orEmpty()
+                        if (selected.isNotBlank() && selected != "Selecciona una opción") {
+                            accountPrefs.edit().putString(key, selected).apply()
+                        }
+                    }
+                })
+            }
+            row.addView(spinner, LinearLayout.LayoutParams(0, dp(46), 1f))
+            row.addView(actionButton("+", Color.rgb(224, 183, 55)) {
+                val input = EditText(this).apply { hint = "Texto exacto de BDV" }
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Añadir opción")
+                    .setView(input)
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Guardar") { _, _ ->
+                        val value = input.text.toString().trim()
+                        if (value.isNotBlank()) {
+                            val updated = (options.filter { it != "Selecciona una opción" } + value).distinct()
+                            accountPrefs.edit().putString(key, value).apply()
+                            spinner.adapter = android.widget.ArrayAdapter(
+                                this@MainActivity, android.R.layout.simple_spinner_dropdown_item, updated
+                            )
+                            spinner.setSelection(updated.indexOf(value))
+                        }
+                    }.show()
+            }, LinearLayout.LayoutParams(dp(54), dp(46)).apply { marginStart = dp(7) })
+            formChoiceCard.addView(row, fullWidth())
+            formChoiceCard.addView(space(5))
         }
-        formChoiceCard.addView(configuredChoice("funds_origin", "Origen de los fondos (texto exacto)"), fullWidth())
-        formChoiceCard.addView(space(3))
-        formChoiceCard.addView(configuredChoice("funds_destination", "Destino de los fondos (texto exacto)"), fullWidth())
-        formChoiceCard.addView(space(3))
-        formChoiceCard.addView(configuredChoice("economic_activity", "Actividad económica (texto exacto)"), fullWidth())
+        choiceRow("Origen de los fondos", "funds_origin", listOf("Selecciona una opción"))
+        choiceRow("Destino de los fondos", "funds_destination", listOf(
+            "Selecciona una opción", "Honorarios Profesionales", "Ahorro", "Inventario", "Cancelación de préstamos"
+        ))
+        choiceRow("Actividad económica", "economic_activity", listOf(
+            "Selecciona una opción", "Información y comunicación", "Actividades inmobiliarias",
+            "Actividades financieras y de seguros", "Comercio al por mayor y al por menor"
+        ))
         content.addView(formChoiceCard, fullWidth())
         balancesStatus = text(
             "Saldos BDV: esperando los saldos disponibles de ambas cuentas…",
@@ -238,7 +272,7 @@ class MainActivity : Activity() {
         val totalCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(6), dp(4), dp(6), dp(4))
-            background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 20, Color.rgb(226, 234, 244))
+            background = rounded(intArrayOf(Color.rgb(12, 38, 64), Color.rgb(12, 38, 64)), 20, Color.rgb(50, 83, 113))
         }
         totalCard.addView(text("TOTAL ESTIMADO", 11f, muted, true))
         result = text("Actualiza la tasa y calcula el monto.", 16f, ink, true).apply {
