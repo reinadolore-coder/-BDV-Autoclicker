@@ -966,15 +966,22 @@ class BdvAccessibilityService : AccessibilityService() {
                 "No puedo verificar el saldo en bolívares y la tasa vigente; no rellenaré un monto hasta tener esos datos.").apply()
             return null
         }
-        val availableUsd = balance / rate
         val requested = configuredTarget?.takeIf { it.isFinite() && it > 0 } ?: run {
             prefs.edit().putString("last_service_status",
                 "Indica el monto exacto en USD en la pantalla principal antes de pulsar START.").apply()
             return null
         }
-        if (requested > availableUsd + 0.000001) {
+        if (requested > 500.0) {
             prefs.edit().putString("last_service_status",
-                "El monto requerido (${requested} USD) supera el equivalente del saldo disponible (${String.format(Locale.US, "%.2f", availableUsd)} USD). No se enviará la compra.").apply()
+                "El máximo permitido es 500 USD. No se enviará un monto superior.").apply()
+            return null
+        }
+        val commissionEnabled = prefs.getBoolean("commission_enabled", false)
+        val requiredVes = requested * rate * if (commissionEnabled) 1.005 else 1.0
+        if (balance + 0.000001 < requiredVes) {
+            val requiredUsdWithFee = requiredVes / rate
+            prefs.edit().putString("last_service_status",
+                "Saldo insuficiente para ${requested} USD${if (commissionEnabled) " más la comisión del 0,5 %" else ""}. Se requieren Bs. ${String.format(Locale.US, "%.2f", requiredVes)} y hay Bs. ${String.format(Locale.US, "%.2f", balance)}. No se enviará la compra.").apply()
             return null
         }
         if (currentBdvLimit != null && requested > currentBdvLimit + 0.000001) {
