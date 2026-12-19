@@ -1634,7 +1634,7 @@ class BdvAccessibilityService : AccessibilityService() {
         // never any other button or form control. Keep a hard cooldown between gestures.
         if (target != "Divisas" && target != "Compra") return
         val now = System.currentTimeMillis()
-        val tapCooldown = if (target == "Compra") 500L else 1200L
+        val tapCooldown = if (target == "Compra") 250L else 350L
         if (now - lastOcrTapAt < tapCooldown) return
         val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
