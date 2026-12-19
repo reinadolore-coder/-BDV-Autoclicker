@@ -617,7 +617,8 @@ class BdvAccessibilityService : AccessibilityService() {
             labels.any { it.trim().trimEnd(':').matches(Regex("""monto\s*\(usd\)""", RegexOption.IGNORE_CASE)) }
         if (!amountLabelVisible) lastFilledFieldKey = ""
 
-        // Primera consulta prudente: 300 USD si el saldo alcanza; de lo contrario 150.
+        // Primera apertura: intentar 500 USD si el saldo cubre también la comisión.
+        // Si no alcanza, bajar a 300 o 150 USD según el saldo disponible.
         // El límite definitivo siempre se toma del mensaje que muestra el propio BDV.
         val retryPending = flowPrefs.getBoolean("limit_retry_pending", false)
         val probeSubmitted = flowPrefs.getBoolean("probe_submitted", false)
@@ -836,6 +837,7 @@ class BdvAccessibilityService : AccessibilityService() {
         }
         val availableUsd = balance / rate
         val safeProbe = when {
+            availableUsd >= 502.5 -> 500.0
             availableUsd >= 301.5 -> 300.0
             availableUsd >= 150.75 -> 150.0
             else -> {
