@@ -701,6 +701,8 @@ class BdvAccessibilityService : AccessibilityService() {
         prefs.edit()
             .remove("limit_text")
             .remove("limit_usd")
+            .remove("visible_balance_ves")
+            .remove("visible_balance_usd")
             .putBoolean("probe_submitted", false)
             .putBoolean("limit_retry_pending", false)
             .putBoolean("limit_back_sent", false)
