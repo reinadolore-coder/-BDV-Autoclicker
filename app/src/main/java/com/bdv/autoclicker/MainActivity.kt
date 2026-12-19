@@ -282,26 +282,8 @@ class MainActivity : Activity() {
         totalCard.addView(result)
         totalCard.addView(text("Importe estimado en bolívares.", 10f, muted, false))
         content.addView(totalCard, fullWidth())
-        content.addView(space(8))
-        val quickActions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val updateLimitButton = actionButton("Actualizar límite", blue) {
-            readDetectedLimit()
-            calculateTotal()
-        }
-        calculateButton = actionButton("Calcular total", blue) {
-            readDetectedLimit()
-            calculateTotal()
-        }
-        quickActions.addView(updateLimitButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
-            marginEnd = dp(6)
-        })
-        quickActions.addView(calculateButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
-            marginStart = dp(6)
-        })
-        content.addView(quickActions, fullWidth())
+        // El total y la capacidad se recalculan automáticamente al actualizar
+        // la tasa o cambiar el monto. No hacen falta botones manuales duplicados.
         content.addView(space(8))
         val startButton = actionButton("▶  INICIAR ASISTENTE BDV", cyan) {
             val configuredUsd = parseAmount(amount.text.toString())
