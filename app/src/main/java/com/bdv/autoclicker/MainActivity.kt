@@ -45,22 +45,22 @@ class MainActivity : Activity() {
     private val fmt = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
     private val rateEndpoint = "https://bcv.today/api/v1/rate.json"
 
-    private val navy = Color.rgb(7, 25, 45)
-    private val blue = Color.rgb(246, 205, 74)
-    private val cyan = Color.rgb(218, 174, 45)
-    private val ink = Color.rgb(231, 240, 250)
-    private val muted = Color.rgb(166, 190, 214)
-    private val pale = Color.rgb(7, 25, 45)
-    private val cardBlue = Color.rgb(18, 47, 73)
-    private val fieldBlue = Color.rgb(24, 61, 91)
-    private val fieldText = Color.rgb(18, 35, 51)
+    private val navy = Color.rgb(35, 75, 160)
+    private val blue = Color.rgb(35, 91, 190)
+    private val cyan = Color.rgb(35, 91, 190)
+    private val ink = Color.rgb(31, 41, 55)
+    private val muted = Color.rgb(100, 116, 139)
+    private val pale = Color.rgb(244, 247, 251)
+    private val cardBlue = Color.WHITE
+    private val fieldBlue = Color.rgb(255, 255, 255)
+    private val fieldText = Color.rgb(31, 41, 55)
     private val green = Color.rgb(118, 220, 164)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = navy
-        window.navigationBarColor = navy
-        window.decorView.systemUiVisibility = 0
+        window.statusBarColor = Color.rgb(244, 247, 251)
+        window.navigationBarColor = Color.rgb(244, 247, 251)
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
 
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -69,7 +69,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            setPadding(dp(8), dp(10), dp(8), dp(8))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -78,13 +78,13 @@ class MainActivity : Activity() {
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = rounded(intArrayOf(navy, Color.rgb(35, 53, 75)), 20)
+            background = rounded(intArrayOf(Color.rgb(35, 75, 160), Color.rgb(49, 103, 196)), 18)
         }
-        hero.addView(text("BDV  •  ASISTENTE", 12f, Color.rgb(177, 216, 255), true))
+        hero.addView(text("BDV  •  ASISTENTE", 12f, Color.rgb(219, 231, 255), true))
         hero.addView(text("Compra de divisas", 20f, Color.WHITE, true).apply {
             setPadding(0, dp(4), 0, dp(2))
         })
-        hero.addView(text("Configura el monto y tus cuentas.", 12f, Color.rgb(224, 235, 250), false))
+        hero.addView(text("Configura el monto y tus cuentas.", 12f, Color.rgb(239, 244, 255), false))
         content.addView(hero, fullWidth())
 
         content.addView(space(2))
@@ -99,7 +99,7 @@ class MainActivity : Activity() {
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setSingleLine(true)
             setPadding(dp(10), dp(7), dp(10), dp(7))
-            background = rounded(intArrayOf(Color.rgb(19, 51, 79), Color.rgb(19, 51, 79)), 14, Color.rgb(65, 104, 137))
+            background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 12, Color.rgb(210, 218, 230))
         }
         rateCard.addView(bcvRate, fullWidth())
         rateStatus = text("Consultando la tasa vigente…", 12f, muted, false).apply {
@@ -121,7 +121,7 @@ class MainActivity : Activity() {
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setSingleLine(true)
             setPadding(dp(10), dp(7), dp(10), dp(7))
-            background = rounded(intArrayOf(Color.rgb(246, 249, 253), Color.rgb(246, 249, 253)), 14, Color.rgb(225, 232, 242))
+            background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 12, Color.rgb(210, 218, 230))
         }
         amount.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { }
@@ -173,7 +173,7 @@ class MainActivity : Activity() {
             textSize = 13f
             setTextColor(ink)
             setPadding(dp(9), dp(6), dp(9), dp(6))
-            background = rounded(intArrayOf(Color.rgb(19, 51, 79), Color.rgb(19, 51, 79)), 12, Color.rgb(65, 104, 137))
+            background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 12, Color.rgb(210, 218, 230))
             setText(accountPrefs.getString("origin_account_match", "Saldo Cuenta Corriente (01020097)").orEmpty().ifBlank { "Saldo Cuenta Corriente (01020097)" })
         }
         originAccount.addTextChangedListener(object : TextWatcher {
@@ -220,7 +220,7 @@ class MainActivity : Activity() {
                 val saved = accountPrefs.getString(key, "").orEmpty()
                 val index = options.indexOfFirst { it.equals(saved, true) }
                 setSelection(if (index >= 0) index else 0)
-                background = rounded(intArrayOf(Color.rgb(21, 54, 83), Color.rgb(21, 54, 83)), 12, Color.rgb(65, 104, 137))
+                background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 12, Color.rgb(210, 218, 230))
                 setPadding(dp(8), dp(4), dp(8), dp(4))
                 setOnItemSelectedListener(object : android.widget.AdapterView.OnItemSelectedListener {
                     override fun onNothingSelected(parent: android.widget.AdapterView<*>?) { }
@@ -257,14 +257,14 @@ class MainActivity : Activity() {
         val totalCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(6), dp(4), dp(6), dp(4))
-            background = rounded(intArrayOf(Color.rgb(12, 38, 64), Color.rgb(12, 38, 64)), 20, Color.rgb(50, 83, 113))
+            background = rounded(intArrayOf(Color.rgb(232, 240, 255), Color.rgb(232, 240, 255)), 16, Color.rgb(196, 213, 242))
         }
-        totalCard.addView(text("TOTAL ESTIMADO", 12f, Color.rgb(255, 211, 79), true))
+        totalCard.addView(text("TOTAL ESTIMADO", 12f, Color.rgb(35, 75, 160), true))
         result = text("Actualiza la tasa y calcula el monto.", 16f, ink, true).apply {
             setPadding(0, dp(3), 0, dp(4))
         }
         totalCard.addView(result)
-        totalCard.addView(text("Importe estimado en bolívares.", 10f, Color.rgb(207, 220, 233), false))
+        totalCard.addView(text("Importe estimado en bolívares.", 10f, Color.rgb(100, 116, 139), false))
         content.addView(totalCard, fullWidth())
         content.addView(space(5))
         val quickActions = LinearLayout(this).apply {
@@ -332,8 +332,8 @@ class MainActivity : Activity() {
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(6), dp(10), dp(8))
-            background = rounded(intArrayOf(navy, navy), 0)
+            setPadding(dp(10), dp(5), dp(10), dp(7))
+            background = rounded(intArrayOf(Color.WHITE, Color.WHITE), 0, Color.rgb(225, 231, 239))
         }
         bottomBar.addView(automationStatus, fullWidth())
         bottomBar.addView(startButton, fullWidth())
@@ -345,8 +345,8 @@ class MainActivity : Activity() {
 
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(10), dp(8), dp(10), dp(8))
-        background = rounded(intArrayOf(cardBlue, cardBlue), 16, Color.rgb(48, 83, 112))
+        setPadding(dp(10), dp(7), dp(10), dp(7))
+        background = rounded(intArrayOf(cardBlue, cardBlue), 16, Color.rgb(225, 231, 239))
     }
 
     private fun sectionTitle(title: String, subtitle: String): View {
@@ -354,8 +354,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, dp(4))
         }
-        wrap.addView(text(title, 12f, Color.rgb(255, 211, 79), true))
-        wrap.addView(text(subtitle, 10f, Color.rgb(207, 220, 233), false).apply { setPadding(0, dp(3), 0, 0) })
+        wrap.addView(text(title, 12f, Color.rgb(35, 75, 160), true))
+        wrap.addView(text(subtitle, 10f, Color.rgb(100, 116, 139), false).apply { setPadding(0, dp(3), 0, 0) })
         return wrap
     }
 
@@ -372,7 +372,7 @@ class MainActivity : Activity() {
         isAllCaps = false
         textSize = 10f
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        setTextColor(if (color == cyan || color == blue) navy else Color.WHITE)
+        setTextColor(Color.WHITE)
         background = rounded(intArrayOf(color, color), 14)
         stateListAnimator = null
         minHeight = dp(36)
