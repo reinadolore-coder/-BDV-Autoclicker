@@ -835,8 +835,8 @@ class BdvAccessibilityService : AccessibilityService() {
         }
         val availableUsd = balance / rate
         val safeProbe = when {
-            availableUsd >= 300.0 -> 300.0
-            availableUsd >= 150.0 -> 150.0
+            availableUsd >= 301.5 -> 300.0
+            availableUsd >= 150.75 -> 150.0
             else -> {
                 prefs.edit().putString("last_service_status", "Saldo insuficiente para la prueba mínima de 150 USD; no se envió el formulario.").apply()
                 return null
