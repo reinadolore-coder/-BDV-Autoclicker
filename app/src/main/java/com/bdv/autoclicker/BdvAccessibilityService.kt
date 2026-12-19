@@ -68,6 +68,7 @@ class BdvAccessibilityService : AccessibilityService() {
     private var lastScreenshotRequestAt = 0L
     private var lastNavigationClickAt = 0L
     private var lastSessionToken = 0L
+    private var lastCompraGestureAt = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainExecutor = Executor { command -> mainHandler.post(command) }
     private val textRecognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
@@ -1161,7 +1162,45 @@ class BdvAccessibilityService : AccessibilityService() {
             }
             if (formVisible) {
                 compraEnableWatchActive = false
+                if (lastClickedTarget.equals("Divisas", ignoreCase = true)) {
+                    lastClickedTarget = "Compra"
+                    lastActionKey = "$expectedPackage:${root.windowId}:Compra"
+                    lastActionScreenSignature = "Compra"
+                    lastNavigationClickAt = System.currentTimeMillis()
+                    prefs.edit().putString("last_service_status", "Compra abierta: formulario de compra detectado.").apply()
+                }
                 return
+            }
+
+            // BDV ignora el clic semántico (ACTION_CLICK) sobre Compra. Se envía
+            // un toque real en el centro del rótulo Compra. Las coordenadas del
+            // nodo de accesibilidad son de pantalla, las mismas que usa
+            // dispatchGesture, así que no hay desfase como con el OCR.
+            // Solo se toca cuando el submenú Divisas (Compra/Venta/Retiro) está
+            // visible y hay un único Compra en la franja del menú. Se repite cada
+            // 1 s hasta que BDV abra el formulario de compra.
+            if (unique.size == 1 && isDivisasSubmenu) {
+                val tapNode = unique.first()
+                val tapBounds = android.graphics.Rect()
+                tapNode.getBoundsInScreen(tapBounds)
+                if (!tapBounds.isEmpty && tapBounds.width() > 2 && tapBounds.height() > 2) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastCompraGestureAt >= 1000L) {
+                        lastCompraGestureAt = now
+                        val path = Path().apply { moveTo(tapBounds.exactCenterX(), tapBounds.exactCenterY()) }
+                        val gesture = GestureDescription.Builder()
+                            .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
+                            .build()
+                        val sent = dispatchGesture(gesture, null, null)
+                        prefs.edit().putString(
+                            "last_service_status",
+                            if (sent) "Toque enviado sobre Compra (intento $attempts); esperando que BDV abra el formulario."
+                            else "Android rechazó el toque sobre Compra; se reintentará en 1 s."
+                        ).apply()
+                    }
+                    retryOrRestart(root) { inspect() }
+                    return
+                }
             }
 
             // La única acción permitida aquí es Compra. La presencia de
