@@ -405,6 +405,27 @@ class MainActivity : Activity() {
                     .putBoolean("automation_active", false).apply()
                 result.text = "Activa el servicio de accesibilidad BDV. Al regresar, START abrirá el banco automáticamente."
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } else if (!BdvAccessibilityService.isRunning) {
+                // El permiso aparece activado, pero Android detuvo el servicio
+                // (por ejemplo, después de "Forzar detención"). Sin servicio no
+                // aparecen START ni el registro sobre BDV.
+                prefs.edit().putBoolean("start_pending_accessibility", true)
+                    .putBoolean("automation_active", false).apply()
+                result.text = "⚠️ El bot está apagado. En Accesibilidad, apaga y vuelve a encender BDV Autoclicker, y regresa a esta app."
+                AlertDialog.Builder(this)
+                    .setTitle("El bot no está activo")
+                    .setMessage(
+                        "Android detuvo el bot (por ejemplo, al cerrar o detener la app).\n\n" +
+                        "1. Toca «Abrir Accesibilidad».\n" +
+                        "2. Entra en BDV Autoclicker.\n" +
+                        "3. Apágalo y vuelve a encenderlo.\n" +
+                        "4. Regresa a esta app: BDV se abrirá solo con START y el registro."
+                    )
+                    .setPositiveButton("Abrir Accesibilidad") { _, _ ->
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
             } else {
                 prefs.edit().putBoolean("start_pending_accessibility", false)
                     .putBoolean("automation_active", false).apply()
@@ -583,7 +604,8 @@ class MainActivity : Activity() {
                     ?: "Estado del bot: sin actividad registrada."
             }
             val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
-            if (prefs.getBoolean("start_pending_accessibility", false) && isObserverEnabled()) {
+            if (prefs.getBoolean("start_pending_accessibility", false) &&
+                isObserverEnabled() && BdvAccessibilityService.isRunning) {
                 prefs.edit().putBoolean("start_pending_accessibility", false)
                     .putBoolean("automation_active", true).apply()
                 launchBdv()
