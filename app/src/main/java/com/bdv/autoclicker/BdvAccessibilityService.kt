@@ -40,6 +40,11 @@ import java.util.Locale
  */
 class BdvAccessibilityService : AccessibilityService() {
     companion object {
+        /** true solo mientras Android mantiene el servicio del bot conectado. */
+        @Volatile
+        @JvmStatic
+        var isRunning: Boolean = false
+            private set
         /** false = solo el latido continuo navega Divisas → Compra. */
         private const val LEGACY_NAVIGATION = false
         // El formulario completo lo maneja formStep() desde el latido continuo.
@@ -105,6 +110,7 @@ class BdvAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        isRunning = true
         val logPrefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         logPrefs.registerOnSharedPreferenceChangeListener(statusLogListener)
         BotLog.add(logPrefs, "Servicio de accesibilidad conectado.")
@@ -421,7 +427,13 @@ class BdvAccessibilityService : AccessibilityService() {
         overlayWindowManager = null
     }
 
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        isRunning = false
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
+        isRunning = false
         mainHandler.removeCallbacks(overlayWatchdog)
         removeFloatingStartButton()
         super.onDestroy()
