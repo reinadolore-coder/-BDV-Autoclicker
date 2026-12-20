@@ -108,12 +108,61 @@ class BdvAccessibilityService : AccessibilityService() {
         val logPrefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         logPrefs.registerOnSharedPreferenceChangeListener(statusLogListener)
         BotLog.add(logPrefs, "Servicio de accesibilidad conectado.")
+        mainHandler.removeCallbacks(overlayWatchdog)
+        mainHandler.post(overlayWatchdog)
         // El control flotante se muestra cuando BDV pasa a primer plano.
         // No se muestra sobre la pantalla de configuración del asistente.
     }
 
+    /**
+     * Vigilante independiente de los eventos: cada segundo mira qué app está
+     * en primer plano. Si es BDV (también tras cerrar sesión y entrar con otra
+     * cuenta), asegura START y el registro, y reanuda el ciclo si está activo.
+     * Si es este asistente, retira el control flotante.
+     */
+    private val overlayWatchdog = object : Runnable {
+        override fun run() {
+            try {
+                val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+                val fg = foregroundAppPackage()
+                if (fg == packageName) {
+                    removeFloatingStartButton()
+                } else if (fg != null && isBdvPackage(fg, prefs)) {
+                    showFloatingStartButton()
+                    updateFloatingButton()
+                    lastBdvPackage = fg
+                    if (prefs.getBoolean("automation_active", false)) startHeartbeat()
+                }
+            } catch (_: Exception) { }
+            mainHandler.postDelayed(this, 1000L)
+        }
+    }
+
+    private fun isBdvPackage(pkg: String, prefs: android.content.SharedPreferences): Boolean {
+        val expected = prefs.getString("bdv_package", null)
+        if (!expected.isNullOrBlank() && pkg.equals(expected, ignoreCase = true)) return true
+        return pkg.contains("bdv", ignoreCase = true) || pkg.contains("venezuela", ignoreCase = true)
+    }
+
+    private fun foregroundAppPackage(): String? {
+        try {
+            val appWindow = windows.firstOrNull {
+                it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION && (it.isActive || it.isFocused)
+            } ?: windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+            appWindow?.root?.packageName?.toString()?.let { return it }
+        } catch (_: Exception) { }
+        return rootInActiveWindow?.packageName?.toString()
+    }
+
     private fun showFloatingStartButton() {
-        if (floatingStartButton != null) return
+        val existing = floatingStartButton
+        if (existing != null) {
+            val logOk = logOverlay?.isAttachedToWindow == true
+            if (existing.isAttachedToWindow && logOk) return
+            // Android/MIUI quitó alguna ventana flotante: se vuelven a crear.
+            removeFloatingStartButton()
+            BotLog.add(getSharedPreferences("bdv_state", MODE_PRIVATE), "Control flotante restaurado sobre BDV.")
+        }
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val button = Button(this).apply {
             textSize = 12f
@@ -193,8 +242,8 @@ class BdvAccessibilityService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.END
-            x = prefs.getInt("floating_start_x", dp(10)).coerceAtLeast(0)
-            y = prefs.getInt("floating_start_y", dp(115)).coerceAtLeast(0)
+            x = prefs.getInt("floating_start_x", dp(10)).coerceIn(0, (resources.displayMetrics.widthPixels - dp(90)).coerceAtLeast(0))
+            y = prefs.getInt("floating_start_y", dp(115)).coerceIn(0, (resources.displayMetrics.heightPixels - dp(60)).coerceAtLeast(0))
         }
         button.setOnTouchListener { view, event ->
             when (event.actionMasked) {
@@ -297,8 +346,8 @@ class BdvAccessibilityService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = prefs.getInt("log_overlay_x", dp(6)).coerceAtLeast(0)
-            y = prefs.getInt("log_overlay_y", dp(34)).coerceAtLeast(0)
+            x = prefs.getInt("log_overlay_x", dp(6)).coerceIn(0, (resources.displayMetrics.widthPixels - dp(70)).coerceAtLeast(0))
+            y = prefs.getInt("log_overlay_y", dp(34)).coerceIn(0, (resources.displayMetrics.heightPixels - dp(40)).coerceAtLeast(0))
         }
         tv.setOnTouchListener { view, event ->
             when (event.actionMasked) {
@@ -373,6 +422,7 @@ class BdvAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(overlayWatchdog)
         removeFloatingStartButton()
         super.onDestroy()
     }
