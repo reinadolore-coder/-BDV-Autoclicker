@@ -2315,7 +2315,7 @@ class BdvAccessibilityService : AccessibilityService() {
         if (balance + 0.000001 < requiredVes) {
             val requiredUsdWithFee = requiredVes / rate
             prefs.edit().putString("last_service_status",
-                "Saldo insuficiente para ${requested} USD${if (commissionEnabled) " más la comisión del 0,5 %" else ""}. Se requieren Bs. ${String.format(Locale.US, "%.2f", requiredVes)} y hay Bs. ${String.format(Locale.US, "%.2f", balance)}. No se enviará la compra.").apply()
+                "El saldo leído no alcanza para ${requested} USD${if (commissionEnabled) " más la comisión del 0,5 %" else ""}. Se requieren Bs. ${String.format(Locale.US, "%.2f", requiredVes)} y hay Bs. ${String.format(Locale.US, "%.2f", balance)}. No se enviará la compra.").apply()
             return null
         }
         if (currentBdvLimit != null && requested > currentBdvLimit + 0.000001) {
@@ -2324,6 +2324,24 @@ class BdvAccessibilityService : AccessibilityService() {
             return null
         }
         return requested
+    }
+
+    /** Rectángulos en pantalla de las ventanas propias del bot (registro y START). */
+    private fun ownOverlayRects(bitmapWidth: Int): List<android.graphics.Rect> {
+        val screenW = resources.displayMetrics.widthPixels.coerceAtLeast(1)
+        val scale = if (bitmapWidth > 0) bitmapWidth.toFloat() / screenW else 1f
+        val margin = 12
+        return listOfNotNull(logOverlay, floatingStartButton).mapNotNull { v ->
+            if (!v.isAttachedToWindow || v.width <= 0 || v.height <= 0) return@mapNotNull null
+            val loc = IntArray(2)
+            v.getLocationOnScreen(loc)
+            android.graphics.Rect(
+                (loc[0] * scale).toInt() - margin,
+                (loc[1] * scale).toInt() - margin,
+                ((loc[0] + v.width) * scale).toInt() + margin,
+                ((loc[1] + v.height) * scale).toInt() + margin
+            )
+        }
     }
 
     /**
@@ -2365,14 +2383,14 @@ class BdvAccessibilityService : AccessibilityService() {
             .remove("balance_retry_ceiling_usd")
             .putString(
                 "last_service_status",
-                "BDV rechazó el monto por saldo insuficiente. Bot detenido. Ajusta el monto en la pantalla principal y vuelve a pulsar START."
+                "BDV rechazó el monto: el saldo no alcanza. Bot detenido. Ajusta el monto en la pantalla principal y vuelve a pulsar START."
             )
             .apply()
         if (root != null) clickUniqueExactLabel(root, "Aceptar")
         updateFloatingButton()
         Toast.makeText(
             this,
-            "Saldo insuficiente. Ajusta el monto en BDV-Autoclicker y pulsa START nuevamente.",
+            "El saldo no alcanza. Ajusta el monto en BDV-Autoclicker y pulsa START nuevamente.",
             Toast.LENGTH_LONG
         ).show()
         return true
@@ -2457,8 +2475,14 @@ class BdvAccessibilityService : AccessibilityService() {
                                     if (!isExpectedBdvWindow(activePackage, expectedPackage)) {
                                         return@addOnSuccessListener
                                     }
-                                    val lines = result.textBlocks.flatMap { it.lines }
-                                    val ocrMessage = result.text.lowercase()
+                                    // Ignorar el texto del propio bot (registro flotante y START):
+                                    // la captura incluye esas ventanas y sus mensajes no son de BDV.
+                                    val ownRects = ownOverlayRects(bitmap.width)
+                                    val lines = result.textBlocks.flatMap { it.lines }.filter { line ->
+                                        val b = line.boundingBox
+                                        b == null || ownRects.none { android.graphics.Rect.intersects(it, b) }
+                                    }
+                                    val ocrMessage = lines.joinToString("\n") { it.text }.lowercase()
 
                                     // OCR de solo lectura para saldos que BDV dibuja como imagen/canvas.
                                     // Solo se guardan cifras cuando la pantalla identifica expresamente
