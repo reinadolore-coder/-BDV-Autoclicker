@@ -101,6 +101,8 @@ class BdvAccessibilityService : AccessibilityService() {
         }
         if (key == BotLog.KEY) mainHandler.post { refreshLogOverlay() }
     }
+    /** Módulo Mercantil (web). Solo actúa cuando bank_mode = "mercantil". */
+    private val mercantil by lazy { MercantilBot(this, mainHandler) }
     private val textRecognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 
     override fun onServiceConnected() {
@@ -127,6 +129,12 @@ class BdvAccessibilityService : AccessibilityService() {
                 val fg = foregroundAppPackage()
                 if (fg == packageName) {
                     removeFloatingStartButton()
+                } else if (MercantilBot.isMercantilMode(prefs)) {
+                    if (fg != null && MercantilBot.isBrowser(fg)) {
+                        showFloatingStartButton()
+                        updateFloatingButton()
+                        if (prefs.getBoolean("automation_active", false)) mercantil.start()
+                    }
                 } else if (fg != null && isBdvPackage(fg, prefs)) {
                     showFloatingStartButton()
                     updateFloatingButton()
@@ -178,6 +186,10 @@ class BdvAccessibilityService : AccessibilityService() {
             elevation = dp(8).toFloat()
             setOnClickListener {
                 val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+                if (MercantilBot.isMercantilMode(prefs)) {
+                    toggleMercantil(prefs)
+                    return@setOnClickListener
+                }
                 val activate = !prefs.getBoolean("automation_active", false)
                 if (activate) { resetNavigationCycle(); heartbeatCycles = 0; lastScreenName = "" }
                 prefs.edit()
@@ -298,6 +310,21 @@ class BdvAccessibilityService : AccessibilityService() {
             floatingStartButton = null
             overlayWindowManager = null
         }
+    }
+
+    private fun toggleMercantil(prefs: android.content.SharedPreferences) {
+        val activate = !prefs.getBoolean("automation_active", false)
+        mercantil.reset()
+        prefs.edit()
+            .putBoolean("automation_active", activate)
+            .putString(
+                "last_service_status",
+                if (activate) "Mercantil: START pulsado. Leyendo la página."
+                else "Mercantil: bot pausado desde el botón flotante."
+            ).apply()
+        updateFloatingButton()
+        if (activate) mercantil.start()
+        Toast.makeText(this, if (activate) "START Mercantil activado." else "Bot pausado.", Toast.LENGTH_SHORT).show()
     }
 
     private fun updateFloatingButton() {
@@ -447,6 +474,8 @@ class BdvAccessibilityService : AccessibilityService() {
             }
             return
         }
+        // Modo Mercantil: el flujo de BDV no procesa eventos (lo hace MercantilBot).
+        if (MercantilBot.isMercantilMode(getSharedPreferences("bdv_state", MODE_PRIVATE))) return
 
         // The launcher stores the exact package it opened. Prefer that identity
         // over guessing from a package-name substring (BDV may use a wrapper).
@@ -1545,8 +1574,9 @@ class BdvAccessibilityService : AccessibilityService() {
      */
     private fun startHeartbeat() {
         if (heartbeatActive) return
-        heartbeatActive = true
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        if (MercantilBot.isMercantilMode(prefs)) return
+        heartbeatActive = true
         fun tick() {
             if (!prefs.getBoolean("automation_active", false)) {
                 heartbeatActive = false

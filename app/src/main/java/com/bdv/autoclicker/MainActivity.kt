@@ -47,6 +47,10 @@ class MainActivity : Activity() {
     private lateinit var automationStatus: TextView
     private lateinit var balancesStatus: TextView
     private var botLogView: TextView? = null
+    private var bdvSectionView: View? = null
+    private var mercSectionView: View? = null
+    private var startButtonView: Button? = null
+    private var bankButtons: Pair<Button, Button>? = null
     private val logRefreshTask = object : Runnable {
         override fun run() {
             refreshBotLog()
@@ -69,17 +73,21 @@ class MainActivity : Activity() {
     private val fmt = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
     private val rateEndpoint = "https://bcv.today/api/v1/rate.json"
 
-    private val navy = Color.rgb(6, 20, 44)       // #06142C
-    private val blue = Color.rgb(10, 61, 143)      // #0A3D8F
-    private val cyan = Color.rgb(14, 99, 201)      // #0E63C9
+    // Paleta: fondo oscuro neutro, tarjetas lisas, un solo azul de acción.
+    private val navy = Color.rgb(11, 18, 32)       // #0B1220 fondo
+    private val surface = Color.rgb(21, 31, 51)    // #151F33 tarjetas
+    private val line = Color.rgb(38, 52, 80)       // #263450 bordes
+    private val primary = Color.rgb(37, 99, 235)   // #2563EB acción
+    private val blue = primary
+    private val cyan = primary
     private val ink = Color.WHITE
-    private val muted = Color.rgb(190, 207, 231)
-    private val pale = Color.rgb(6, 20, 44)        // #06142C
-    private val cardBlue = Color.rgb(11, 34, 74)   // #0B224A
-    private val fieldBlue = Color.rgb(7, 27, 59)
+    private val muted = Color.rgb(154, 168, 192)   // #9AA8C0
+    private val pale = navy
+    private val cardBlue = surface
+    private val fieldBlue = Color.rgb(15, 24, 40)  // #0F1828
     private val fieldText = Color.WHITE
-    private val green = Color.rgb(118, 220, 164)
-    private val amber = Color.rgb(184, 115, 20)    // #B87314
+    private val green = muted
+    private val amber = Color.rgb(55, 65, 90)      // botones secundarios
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -114,7 +122,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply {
             isFillViewport = false
             clipToPadding = false
-            setPadding(dp(10), dp(6), dp(10), dp(14))
+            setPadding(dp(14), dp(12), dp(14), dp(20))
             fitsSystemWindows = false
         }
         val content = LinearLayout(this).apply {
@@ -123,29 +131,23 @@ class MainActivity : Activity() {
 
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(11), dp(6), dp(11), dp(6))
-            background = rounded(intArrayOf(Color.rgb(5, 72, 176), Color.rgb(0, 119, 238)), 22)
-            elevation = dp(3).toFloat()
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = rounded(intArrayOf(Color.rgb(29, 78, 216), Color.rgb(37, 99, 235)), 20)
         }
-        val brand = android.text.SpannableString("◆ ◆ ◆  BDV  •  ASISTENTE")
-        brand.setSpan(android.text.style.ForegroundColorSpan(Color.rgb(255, 196, 35)), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        brand.setSpan(android.text.style.ForegroundColorSpan(Color.rgb(20, 125, 220)), 2, 3, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        brand.setSpan(android.text.style.ForegroundColorSpan(Color.rgb(220, 45, 65)), 4, 5, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        hero.addView(TextView(this).apply {
-            text = brand
-            textSize = 13f
-            setTextColor(Color.WHITE)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        hero.addView(text("ASISTENTE DE DIVISAS", 12f, Color.rgb(191, 219, 254), true).apply { letterSpacing = 0.12f })
+        hero.addView(text("Compra de divisas", 24f, Color.WHITE, true).apply {
+            setPadding(0, dp(4), 0, dp(2))
         })
-        hero.addView(text("Compra de divisas", 19f, Color.WHITE, true).apply {
-            setPadding(0, dp(2), 0, 0)
-        })
-        hero.addView(text("Configura monto, cuentas y datos.", 12f, Color.rgb(205, 226, 255), true))
+        hero.addView(text("Configura y deja que el bot haga los pasos.", 14f, Color.rgb(219, 234, 254), false))
         content.addView(hero, fullWidth())
 
-        content.addView(space(3))
+        content.addView(space(10))
+        content.addView(buildBankSelector(), fullWidth())
+        content.addView(space(10))
+        val bdvSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        bdvSectionView = bdvSection
         val topCards = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.TOP
         }
         val rateCard = card()
@@ -153,16 +155,16 @@ class MainActivity : Activity() {
         bcvRate = EditText(this).apply {
             hint = "Esperando tasa de hoy…"
             inputType = 8194
-            textSize = 12f
+            textSize = 16f
             setTextColor(Color.WHITE)
             setHintTextColor(Color.rgb(190, 205, 220))
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setSingleLine(true)
-            setPadding(dp(9), dp(5), dp(9), dp(5))
-            background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, Color.rgb(46, 95, 163))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, line)
         }
         rateCard.addView(bcvRate, fullWidth())
-        rateStatus = text("Consultando la tasa vigente…", 12f, muted, false).apply {
+        rateStatus = text("Consultando la tasa vigente…", 13f, muted, false).apply {
             setPadding(0, dp(5), 0, dp(2))
         }
         rateCard.addView(rateStatus)
@@ -171,8 +173,8 @@ class MainActivity : Activity() {
             minHeight = dp(38)
             setPadding(dp(6), dp(2), dp(6), dp(2))
         }, fullWidth())
-        topCards.addView(rateCard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        topCards.addView(space(6).apply { layoutParams = LinearLayout.LayoutParams(dp(6), 1) })
+        topCards.addView(rateCard, fullWidth())
+        topCards.addView(space(10))
 
         val amountCard = card()
         amountCard.addView(sectionTitle("MONTO A COMPRAR · USD", "Se enviará el monto indicado, sujeto a saldo y límite BDV.", green))
@@ -184,9 +186,9 @@ class MainActivity : Activity() {
             setHintTextColor(Color.rgb(190, 205, 220))
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setSingleLine(true)
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, Color.rgb(46, 95, 163))
-            minHeight = dp(40)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, line)
+            minHeight = dp(46)
         }
         amount.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { }
@@ -208,7 +210,7 @@ class MainActivity : Activity() {
         amountCard.addView(amount, fullWidth())
         commissionCheckBox = CheckBox(this).apply {
             text = "Incluir comisión del 0,5 %"
-            textSize = 12f
+            textSize = 14f
             setTextColor(Color.WHITE)
             isChecked = getSharedPreferences("bdv_state", MODE_PRIVATE)
                 .getBoolean("commission_enabled", true)
@@ -223,13 +225,13 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, dp(2))
         }
         amountCard.addView(limitStatus)
-        topCards.addView(amountCard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        content.addView(topCards, fullWidth())
+        topCards.addView(amountCard, fullWidth())
+        bdvSection.addView(topCards, fullWidth())
 
         // Saldos y datos del formulario comparten una fila compacta.
-        content.addView(space(5))
+        bdvSection.addView(space(10))
         val middleCards = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.TOP
         }
         val accountCard = card()
@@ -238,13 +240,14 @@ class MainActivity : Activity() {
         accountCard.addView(sectionTitle("SALDOS Y DISPONIBILIDAD", "Importes leídos directamente de BDV", green))
         balancesStatus = text(
             "Bolívares: esperando lectura de BDV…\nDólares: esperando lectura de BDV…\nDisponibilidad: esperando saldos y tasa vigente.",
-            12f, muted, false
-        ).apply { setPadding(dp(2), dp(5), dp(2), dp(2)) }
+            14f, muted, false
+        ).apply { setPadding(dp(2), dp(5), dp(2), dp(8)) }
         accountCard.addView(balancesStatus, fullWidth())
         accountCard.addView(actionButton("Limpiar saldos", amber) {
             clearBalances()
         }, fullWidth())
-        middleCards.addView(accountCard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        middleCards.addView(accountCard, fullWidth())
+        middleCards.addView(space(10))
         
         // Dos listas preconfiguradas que corresponden exactamente a los campos
         // del formulario grande de BDV. Se eligen aquí una sola vez y el servicio
@@ -253,7 +256,7 @@ class MainActivity : Activity() {
         formChoiceCard.addView(sectionTitle("DATOS DEL FORMULARIO", "Se aplicarán después de la huella.", green))
         fun choiceRow(title: String, key: String, options: List<String>) {
             val accountPrefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
-            formChoiceCard.addView(text(title, 12f, Color.WHITE, true))
+            formChoiceCard.addView(text(title, 13f, muted, true).apply { setPadding(0, dp(6), 0, dp(4)) })
             val spinner = android.widget.Spinner(this).apply {
                 adapter = object : android.widget.ArrayAdapter<String>(
                     this@MainActivity,
@@ -282,7 +285,7 @@ class MainActivity : Activity() {
                 val saved = accountPrefs.getString(key, "").orEmpty()
                 val index = options.indexOfFirst { it.equals(saved, true) }
                 setSelection(if (index >= 0) index else 0)
-                background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, Color.rgb(46, 95, 163))
+                background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, line)
                 setPadding(dp(8), dp(4), dp(8), dp(4))
                 setOnItemSelectedListener(object : android.widget.AdapterView.OnItemSelectedListener {
                     override fun onNothingSelected(parent: android.widget.AdapterView<*>?) { }
@@ -339,16 +342,16 @@ class MainActivity : Activity() {
             "Actividades de organizaciones y órganos extraterritoriales",
             "No aplica (Únicamente para clientes Personas Naturales)"
         ))
-        middleCards.addView(formChoiceCard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        content.addView(middleCards, fullWidth())
-        content.addView(space(4))
+        middleCards.addView(formChoiceCard, fullWidth())
+        bdvSection.addView(middleCards, fullWidth())
+        bdvSection.addView(space(10))
         val totalCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = rounded(intArrayOf(Color.rgb(5, 29, 68), Color.rgb(7, 35, 79)), 18, Color.rgb(20, 112, 205))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rounded(intArrayOf(surface, surface), 16, line)
         }
-        totalCard.addView(text("TOTAL ESTIMADO", 14f, Color.rgb(255, 197, 25), true))
-        totalCard.addView(text("Importe estimado en bolívares.", 11f, muted, true))
+        totalCard.addView(text("TOTAL ESTIMADO", 13f, Color.WHITE, true))
+        totalCard.addView(text("Importe estimado en bolívares.", 13f, muted, false).apply { setPadding(0, dp(3), 0, dp(8)) })
         fun totalLine(label: String, color: Int): TextView {
             val line = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -378,11 +381,19 @@ class MainActivity : Activity() {
             setPadding(0, dp(3), 0, 0)
         }
         totalCard.addView(result)
-        content.addView(totalCard, fullWidth())
+        bdvSection.addView(totalCard, fullWidth())
+        content.addView(bdvSection, fullWidth())
+        val mercSection = buildMercantilSection()
+        mercSectionView = mercSection
+        content.addView(mercSection, fullWidth())
         // El total y la capacidad se recalculan automáticamente al actualizar
         // la tasa o cambiar el monto. No hacen falta botones manuales duplicados.
-        content.addView(space(8))
+        content.addView(space(10))
         val startButton = actionButton("▶  INICIAR ASISTENTE BDV", cyan) {
+            if (isMercantilSelected()) {
+                startMercantil()
+                return@actionButton
+            }
             val configuredUsd = parseAmount(amount.text.toString())
             val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
             if (configuredUsd == null || configuredUsd <= 0) {
@@ -411,21 +422,21 @@ class MainActivity : Activity() {
                 launchBdv()
             }
         }
-        automationStatus = text("●  Estado del bot: esperando START.", 14f, Color.rgb(255, 205, 35), true).apply {
+        automationStatus = text("●  Estado del bot: esperando START.", 14f, Color.rgb(134, 239, 172), true).apply {
             setPadding(dp(10), dp(8), dp(10), dp(8))
-            background = rounded(intArrayOf(Color.rgb(5, 29, 68), Color.rgb(5, 29, 68)), 14, Color.rgb(20, 112, 205))
+            background = rounded(intArrayOf(surface, surface), 12, line)
         }
 
-        content.addView(space(4))
+        content.addView(space(10))
         val logCard = card()
         logCard.addView(sectionTitle("REGISTRO DEL BOT", "Cada pantalla y acción, la más reciente arriba. Si se queda quieto, aquí ves dónde.", green))
         val logText = TextView(this).apply {
-            textSize = 11f
-            setTextColor(Color.rgb(255, 235, 150))
+            textSize = 12f
+            setTextColor(Color.rgb(203, 213, 225))
             typeface = android.graphics.Typeface.MONOSPACE
             setTextIsSelectable(true)
             setPadding(dp(6), dp(6), dp(6), dp(6))
-            background = rounded(intArrayOf(Color.rgb(2, 12, 30), Color.rgb(2, 12, 30)), 10)
+            background = rounded(intArrayOf(fieldBlue, fieldBlue), 10, line)
             text = "Sin acciones registradas."
         }
         botLogView = logText
@@ -446,16 +457,16 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         logCard.addView(logButtons, fullWidth())
         content.addView(logCard, fullWidth())
-        content.addView(space(4))
+        content.addView(space(10))
         val note = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            background = rounded(intArrayOf(Color.rgb(5, 29, 68), Color.rgb(5, 29, 68)), 12, Color.rgb(20, 112, 205))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rounded(intArrayOf(surface, surface), 16, line)
         }
-        note.addView(text("🛡  USO SEGURO", 12f, Color.rgb(255, 197, 25), true))
+        note.addView(text("USO SEGURO", 13f, Color.WHITE, true))
         note.addView(text(
             "La app observa etiquetas visibles no editables. No lee claves, PIN, OTP ni datos biométricos. La huella la colocas tú; el bot completa las pantallas y toca Continuar y Confirmar. La tasa se consulta a través de BCV Today, un servicio independiente y no una API oficial del BCV.",
-            10f, Color.rgb(255, 220, 130), false
+            12f, muted, false
         ))
         content.addView(note, fullWidth())
 
@@ -463,9 +474,9 @@ class MainActivity : Activity() {
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(4), dp(10), dp(6))
+            setPadding(dp(14), dp(8), dp(14), dp(10))
             fitsSystemWindows = true
-            background = rounded(intArrayOf(Color.rgb(5, 24, 56), Color.rgb(5, 24, 56)), 0, Color.rgb(20, 112, 205))
+            background = rounded(intArrayOf(surface, surface), 0, line)
         }
         bottomBar.addView(automationStatus, fullWidth())
         startButton.apply {
@@ -473,22 +484,247 @@ class MainActivity : Activity() {
             letterSpacing = 0.04f
             minHeight = dp(52)
             elevation = dp(5).toFloat()
-            background = rounded(
-                intArrayOf(Color.rgb(14, 99, 201), Color.rgb(10, 61, 143)),
-                16, Color.rgb(255, 190, 92)
-            )
+            background = rounded(intArrayOf(primary, primary), 14)
         }
         bottomBar.addView(startButton, fullWidth())
+        startButtonView = startButton
         page.addView(bottomBar, fullWidth())
         setContentView(page)
+        applyBankMode()
         readDetectedLimit()
         fetchBcvRate()
     }
 
+    // ---------------- Selector de banco y módulo Mercantil ----------------
+
+    private fun prefs() = getSharedPreferences("bdv_state", MODE_PRIVATE)
+
+    private fun isMercantilSelected() = MercantilBot.isMercantilMode(prefs())
+
+    private fun buildBankSelector(): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = rounded(intArrayOf(surface, surface), 16, line)
+        }
+        fun tab(label: String, mode: String) = Button(this).apply {
+            text = label
+            isAllCaps = false
+            textSize = 14f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            stateListAnimator = null
+            minHeight = dp(44)
+            setOnClickListener {
+                if (prefs().getString(MercantilBot.MODE_KEY, "bdv") != mode) {
+                    prefs().edit()
+                        .putString(MercantilBot.MODE_KEY, mode)
+                        .putBoolean("automation_active", false)
+                        .putString("last_service_status", if (mode == "mercantil") "Banco seleccionado: Mercantil (web)." else "Banco seleccionado: Banco de Venezuela.")
+                        .apply()
+                }
+                applyBankMode()
+            }
+        }
+        val bdv = tab("Banco de Venezuela", "bdv")
+        val merc = tab("Mercantil", "mercantil")
+        row.addView(bdv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(space(4).apply { layoutParams = LinearLayout.LayoutParams(dp(4), 1) })
+        row.addView(merc, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bankButtons = bdv to merc
+        return row
+    }
+
+    private fun applyBankMode() {
+        val merc = isMercantilSelected()
+        bdvSectionView?.visibility = if (merc) View.GONE else View.VISIBLE
+        mercSectionView?.visibility = if (merc) View.VISIBLE else View.GONE
+        startButtonView?.text = if (merc) "▶  INICIAR MERCANTIL" else "▶  INICIAR ASISTENTE BDV"
+        bankButtons?.let { (bdv, m) ->
+            fun style(b: Button, on: Boolean) {
+                b.setTextColor(if (on) Color.WHITE else muted)
+                b.background = rounded(if (on) intArrayOf(primary, primary) else intArrayOf(surface, surface), 12)
+            }
+            style(bdv, !merc); style(m, merc)
+        }
+    }
+
+    private fun styledField(hintText: String, value: String, type: Int): EditText = EditText(this).apply {
+        hint = hintText
+        inputType = type
+        textSize = 16f
+        setText(value)
+        setTextColor(Color.WHITE)
+        setHintTextColor(Color.rgb(120, 136, 160))
+        setSingleLine(true)
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, line)
+    }
+
+    private fun fieldLabel(value: String) = text(value, 13f, muted, true).apply {
+        setPadding(0, dp(10), 0, dp(4))
+    }
+
+    private fun optionSpinner(options: List<String>, key: String): android.widget.Spinner {
+        val all = listOf("Selecciona una opción") + options
+        return android.widget.Spinner(this).apply {
+            adapter = object : android.widget.ArrayAdapter<String>(this@MainActivity, android.R.layout.simple_spinner_item, all) {
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                    (super.getView(position, convertView, parent) as TextView).apply {
+                        setTextColor(Color.WHITE); textSize = 15f; setPadding(dp(12), dp(8), dp(12), dp(8))
+                    }
+                override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View =
+                    (super.getDropDownView(position, convertView, parent) as TextView).apply {
+                        setTextColor(Color.WHITE); setBackgroundColor(fieldBlue); textSize = 15f
+                        setPadding(dp(14), dp(12), dp(14), dp(12))
+                    }
+            }.also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            val saved = prefs().getString(key, "").orEmpty()
+            val idx = all.indexOfFirst { it.equals(saved, true) }
+            setSelection(if (idx >= 0) idx else 0)
+            background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, line)
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) { }
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    if (position > 0) prefs().edit().putString(key, all[position]).apply()
+                    else prefs().edit().remove(key).apply()
+                }
+            }
+        }
+    }
+
+    private fun buildMercantilSection(): View {
+        val section = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val p = prefs()
+
+        val compra = card()
+        compra.addView(sectionTitle("COMPRA EN MERCANTIL", "Por la web en Chrome, con datos móviles.", green))
+        compra.addView(fieldLabel("Monto a comprar (USD)"))
+        val montoField = styledField("Ejemplo: 100", p.getString(MercantilBot.K_AMOUNT, "").orEmpty(), 8194)
+        montoField.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { }
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                prefs().edit().putString(MercantilBot.K_AMOUNT, s?.toString()?.trim().orEmpty()).apply()
+            }
+            override fun afterTextChanged(s: Editable?) { }
+        })
+        compra.addView(montoField, fullWidth())
+
+        compra.addView(fieldLabel("Cuenta destino en dólares"))
+        val group = android.widget.RadioGroup(this).apply { orientation = android.widget.RadioGroup.VERTICAL }
+        fun radio(label: String, acct: String) = android.widget.RadioButton(this).apply {
+            id = View.generateViewId()
+            text = label
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            tag = acct
+        }
+        val r1 = radio("Intervención ••3126", MercantilBot.INTERVENCION_ACCOUNT)
+        val r2 = radio("Cash ••0639  (máx. 20 USD por día)", MercantilBot.CASH_ACCOUNT)
+        group.addView(r1); group.addView(r2)
+        val savedAcct = p.getString(MercantilBot.K_ACCOUNT, MercantilBot.INTERVENCION_ACCOUNT)
+        group.check(if (savedAcct == MercantilBot.CASH_ACCOUNT) r2.id else r1.id)
+        if (p.getString(MercantilBot.K_ACCOUNT, null) == null)
+            p.edit().putString(MercantilBot.K_ACCOUNT, MercantilBot.INTERVENCION_ACCOUNT).apply()
+        group.setOnCheckedChangeListener { g, checkedId ->
+            val acct = g.findViewById<View>(checkedId)?.tag?.toString() ?: return@setOnCheckedChangeListener
+            prefs().edit().putString(MercantilBot.K_ACCOUNT, acct).apply()
+        }
+        compra.addView(group, fullWidth())
+        section.addView(compra, fullWidth())
+        section.addView(space(10))
+
+        val datos = card()
+        datos.addView(sectionTitle("DATOS DEL FORMULARIO", "El bot los elige solo en el paso 2.", green))
+        datos.addView(fieldLabel("Origen de los fondos"))
+        datos.addView(optionSpinner(MercantilBot.ORIGENES, MercantilBot.K_ORIGEN), fullWidth())
+        datos.addView(fieldLabel("Motivo de la compra"))
+        datos.addView(optionSpinner(MercantilBot.MOTIVOS, MercantilBot.K_MOTIVO), fullWidth())
+        section.addView(datos, fullWidth())
+        section.addView(space(10))
+
+        val hora = card()
+        hora.addView(sectionTitle("HORA DE DISPARO", "El bot deja listo el paso 1 y toca Continuar a esta hora exacta.", green))
+        val usarHora = CheckBox(this).apply {
+            text = "Esperar la hora exacta"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            isChecked = !p.getString(MercantilBot.K_HORA, "08:30:00").isNullOrBlank()
+        }
+        val horaField = styledField("08:30:00", p.getString(MercantilBot.K_HORA, null)?.takeIf { it.isNotBlank() } ?: "08:30:00", android.text.InputType.TYPE_CLASS_DATETIME or android.text.InputType.TYPE_DATETIME_VARIATION_TIME)
+        fun saveHora() {
+            prefs().edit().putString(MercantilBot.K_HORA, if (usarHora.isChecked) horaField.text.toString().trim() else "").apply()
+            horaField.isEnabled = usarHora.isChecked
+            horaField.alpha = if (usarHora.isChecked) 1f else 0.45f
+        }
+        usarHora.setOnCheckedChangeListener { _, _ -> saveHora() }
+        horaField.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { }
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { saveHora() }
+            override fun afterTextChanged(s: Editable?) { }
+        })
+        saveHora()
+        hora.addView(usarHora, fullWidth())
+        hora.addView(horaField, fullWidth())
+        hora.addView(text("Formato 24 h: 08:30:00. Si a esa hora no abre, el bot sigue intentando hasta que lo pauses. Activa Fecha y hora automática en Ajustes.", 12f, muted, false).apply {
+            setPadding(0, dp(8), 0, 0)
+        })
+        section.addView(hora, fullWidth())
+        section.addView(space(10))
+
+        val pasos = card()
+        pasos.addView(sectionTitle("CÓMO USARLO", "Tú solo miras; no hay huella en Mercantil.", green))
+        pasos.addView(text(
+            "1. Llena monto, cuenta, origen, motivo y hora.\n" +
+            "2. Toca INICIAR MERCANTIL: se abre Chrome.\n" +
+            "3. Inicia sesión en Mercantil y toca START.\n" +
+            "4. El bot va a Compra de divisas, deja listo el paso 1 y a la hora exacta hace los 4 pasos.\n" +
+            "5. Si sale \"Algo ha salido mal\", toca Regresar y repite. Se detiene con \"compra fue exitosa\".",
+            14f, Color.WHITE, false
+        ))
+        section.addView(pasos, fullWidth())
+        return section
+    }
+
+    private fun startMercantil() {
+        val p = prefs()
+        val monto = MercantilBot.parseEs(p.getString(MercantilBot.K_AMOUNT, "").orEmpty())
+        val msg = when {
+            monto == null || monto <= 0 -> "Escribe el monto en USD para Mercantil."
+            p.getString(MercantilBot.K_ORIGEN, "").isNullOrBlank() -> "Elige el Origen de los fondos."
+            p.getString(MercantilBot.K_MOTIVO, "").isNullOrBlank() -> "Elige el Motivo de la compra."
+            !p.getString(MercantilBot.K_HORA, "").isNullOrBlank() && MercantilBot.triggerMillis(p.getString(MercantilBot.K_HORA, "")) == null ->
+                "La hora debe tener el formato 08:30:00."
+            else -> null
+        }
+        if (msg != null) {
+            android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        p.edit().putBoolean("automation_active", false)
+            .putString("last_service_status", "Mercantil listo. Inicia sesión en Chrome y toca START.").apply()
+        if (!isObserverEnabled()) {
+            android.widget.Toast.makeText(this, "Activa el servicio de accesibilidad del bot y vuelve a tocar INICIAR.", android.widget.Toast.LENGTH_LONG).show()
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            return
+        }
+        val chrome = packageManager.getLaunchIntentForPackage("com.android.chrome")
+        try {
+            if (chrome != null) {
+                chrome.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(chrome)
+            } else {
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.mercantilbanco.com")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        } catch (_: Exception) {
+            android.widget.Toast.makeText(this, "Abre Chrome y entra a Mercantil.", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(10), dp(7), dp(10), dp(7))
-        background = rounded(intArrayOf(Color.rgb(5, 29, 68), Color.rgb(7, 35, 79)), 18, Color.rgb(20, 112, 205))
+        setPadding(dp(16), dp(14), dp(16), dp(16))
+        background = rounded(intArrayOf(surface, surface), 16, line)
     }
 
     private fun sectionTitle(title: String, subtitle: String, subtitleColor: Int = Color.rgb(190, 215, 247)): View {
@@ -496,8 +732,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, dp(2))
         }
-        wrap.addView(text(title, 14f, Color.rgb(255, 197, 25), true))
-        wrap.addView(text(subtitle, 11f, subtitleColor, true).apply { setPadding(0, dp(1), 0, 0) })
+        wrap.addView(text(title, 13f, Color.WHITE, true).apply { letterSpacing = 0.06f })
+        wrap.addView(text(subtitle, 13f, muted, false).apply { setPadding(0, dp(3), 0, dp(8)) })
         return wrap
     }
 
@@ -512,24 +748,13 @@ class MainActivity : Activity() {
     private fun actionButton(label: String, color: Int, action: () -> Unit) = Button(this).apply {
         text = label
         isAllCaps = false
-        textSize = 11f
+        textSize = 14f
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         setTextColor(Color.WHITE)
-        val upper = when (color) {
-            amber -> Color.rgb(214, 145, 39)
-            cyan -> Color.rgb(14, 99, 201)
-            else -> Color.rgb(24, 83, 165)
-        }
-        val lower = when (color) {
-            amber -> Color.rgb(142, 82, 12)
-            cyan -> Color.rgb(7, 48, 112)
-            else -> Color.rgb(8, 40, 94)
-        }
-        background = rounded(intArrayOf(upper, lower), 14, Color.rgb(75, 125, 190))
+        background = rounded(intArrayOf(color, color), 12)
         stateListAnimator = null
-        minHeight = dp(36)
-        elevation = dp(1).toFloat()
-        setPadding(dp(7), dp(2), dp(7), dp(2))
+        minHeight = dp(46)
+        setPadding(dp(10), dp(4), dp(10), dp(4))
         setOnClickListener { action() }
     }
 
