@@ -99,6 +99,10 @@ class BdvAccessibilityService : AccessibilityService() {
     private var lastSessionToken = 0L
     private var lastCompraGestureAt = 0L
     private var lastDivisasGestureAt = 0L
+    // Últimas posiciones donde Divisas / Compra funcionaron (respaldo si Android y OCR no las ven).
+    private var rememberedDivisas: android.graphics.PointF? = null
+    private var rememberedCompra: android.graphics.PointF? = null
+    private var hbOcrMissLoggedCycle = -1
     private var heartbeatActive = false
     private var lastBdvPackage = ""
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -2137,12 +2141,13 @@ class BdvAccessibilityService : AccessibilityService() {
                     val r = compra.minByOrNull { it.rect.width() * it.rect.height() }!!.rect
                     if (sendTap(r.exactCenterX(), r.exactCenterY())) {
                         hbTapped()
+                        rememberedCompra = android.graphics.PointF(r.exactCenterX(), r.exactCenterY())
                         prefs.edit().putString("last_service_status", "Autoclic ciclo $heartbeatCycles: tocando Compra.").apply()
                     }
                 }
             } else {
                 hbWait(prefs, "submenú abierto pero no veo Compra (probando OCR)")
-                heartbeatOcr(expected, prefs)
+                if (!tapRemembered(prefs, compra = true)) heartbeatOcr(expected, prefs)
             }
             return
         }
@@ -2158,6 +2163,7 @@ class BdvAccessibilityService : AccessibilityService() {
                 if (sendTap(r.exactCenterX(), r.exactCenterY())) {
                     hbTapped()
                     heartbeatCycles++
+                    rememberedDivisas = android.graphics.PointF(r.exactCenterX(), r.exactCenterY())
                     prefs.edit().putString("last_service_status", "Autoclic ciclo $heartbeatCycles: abriendo Divisas.").apply()
                 }
             }
@@ -2165,7 +2171,28 @@ class BdvAccessibilityService : AccessibilityService() {
         }
         // Android no expuso Divisas/Compra: leer la pantalla con OCR y tocar.
         hbWait(prefs, "no encuentro Divisas ni Compra en pantalla (probando OCR)")
-        heartbeatOcr(expected, prefs)
+        if (!tapRemembered(prefs, compra = false)) heartbeatOcr(expected, prefs)
+    }
+
+    /**
+     * Guardián anti-congelamiento: si pasan 4 s sin ningún toque del ciclo,
+     * toca la última posición donde Divisas (o Compra) funcionó.
+     */
+    private fun tapRemembered(prefs: android.content.SharedPreferences, compra: Boolean): Boolean {
+        val p = (if (compra) rememberedCompra else rememberedDivisas) ?: return false
+        val now = System.currentTimeMillis()
+        if (now - hbLastTapAt < 4000L || now - lastDivisasGestureAt < 1500L || now - lastCompraGestureAt < 700L) return false
+        if (!sendTap(p.x, p.y)) return false
+        hbTapped()
+        if (compra) {
+            lastCompraGestureAt = now
+            BotLog.add(prefs, "Autoclic ciclo $heartbeatCycles: tocando Compra (posición recordada).")
+        } else {
+            lastDivisasGestureAt = now
+            heartbeatCycles++
+            BotLog.add(prefs, "Autoclic ciclo $heartbeatCycles: abriendo Divisas (posición recordada).")
+        }
+        return true
     }
 
     /** Respaldo OCR del latido: toca Compra (submenú abierto) o Divisas (barra inferior). */
@@ -2197,9 +2224,14 @@ class BdvAccessibilityService : AccessibilityService() {
                     textRecognizer.process(InputImage.fromBitmap(bitmap, 0))
                         .addOnSuccessListener(mainExecutor) { result ->
                             try {
+                                val activePkg = rootInActiveWindow?.packageName?.toString()
                                 if (prefs.getBoolean("automation_active", false) &&
-                                    rootInActiveWindow?.packageName?.toString() == expected) {
-                                    val lines = result.textBlocks.flatMap { it.lines }
+                                    (activePkg == null || activePkg == expected)) {
+                                    val own = ownOverlayRects(bitmap.width)
+                                    val lines = result.textBlocks.flatMap { it.lines }.filter { l ->
+                                        val b = l.boundingBox
+                                        b == null || own.none { android.graphics.Rect.intersects(it, b) }
+                                    }
                                     fun norm(v: String) = v.trim().lowercase(Locale.ROOT)
                                         .replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
                                     val labels = lines.map { norm(it.text) }
@@ -2209,15 +2241,26 @@ class BdvAccessibilityService : AccessibilityService() {
                                     }
                                     val h = bitmap.height
                                     val submenu = labels.contains("venta") && labels.contains("retiro")
-                                    val target = when {
+                                    // Buscar también palabra por palabra: a veces el OCR junta
+                                    // toda la barra inferior ("Inicio Pagos Divisas Más") en una línea.
+                                    val words = lines.flatMap { l -> l.elements.map { norm(it.text) to it.boundingBox } }
+                                    val box: android.graphics.Rect? = when {
                                         form -> null
-                                        submenu -> lines.filter { norm(it.text) == "compra" }.singleOrNull()
-                                        else -> lines.filter {
-                                            norm(it.text) == "divisas" && it.boundingBox != null &&
-                                                it.boundingBox!!.centerY() >= (h * 0.85f).toInt()
-                                        }.singleOrNull()
+                                        submenu -> (lines.filter { norm(it.text) == "compra" }.mapNotNull { it.boundingBox }
+                                            .ifEmpty { words.filter { it.first == "compra" }.mapNotNull { it.second } })
+                                            .filter { it.centerY() >= (h * 0.40f).toInt() }
+                                            .maxByOrNull { it.centerY() }
+                                        else -> (lines.filter { norm(it.text) == "divisas" }.mapNotNull { it.boundingBox }
+                                            .ifEmpty { words.filter { it.first == "divisas" || it.first == "divisa" }.mapNotNull { it.second } })
+                                            .filter { it.centerY() >= (h * 0.85f).toInt() }
+                                            .maxByOrNull { it.centerY() }
                                     }
-                                    val box = target?.boundingBox
+                                    if (box == null && !form && hbOcrMissLoggedCycle != heartbeatCycles) {
+                                        hbOcrMissLoggedCycle = heartbeatCycles
+                                        val bottom = lines.filter { (it.boundingBox?.centerY() ?: 0) >= (h * 0.80f).toInt() }
+                                            .joinToString(" | ") { it.text }.take(120)
+                                        BotLog.add(prefs, "OCR no halló ${if (submenu) "Compra" else "Divisas"}. Abajo leí: ${bottom.ifBlank { "nada" }}")
+                                    }
                                     if (box != null) {
                                         val display = Point()
                                         @Suppress("DEPRECATION")
@@ -2227,6 +2270,8 @@ class BdvAccessibilityService : AccessibilityService() {
                                         val t = System.currentTimeMillis()
                                         if (sendTap(x, y)) {
                                             hbTapped()
+                                            if (submenu) rememberedCompra = android.graphics.PointF(x, y)
+                                            else rememberedDivisas = android.graphics.PointF(x, y)
                                             if (submenu) {
                                                 lastCompraGestureAt = t
                                                 prefs.edit().putString("last_service_status", "Autoclic ciclo $heartbeatCycles: tocando Compra (OCR).").apply()
