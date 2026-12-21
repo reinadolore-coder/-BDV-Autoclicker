@@ -103,6 +103,7 @@ class BdvAccessibilityService : AccessibilityService() {
     private var rememberedDivisas: android.graphics.PointF? = null
     private var rememberedCompra: android.graphics.PointF? = null
     private var hbOcrMissLoggedCycle = -1
+    private var continueGreyTries = 0
     private var heartbeatActive = false
     private var lastBdvPackage = ""
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -1912,6 +1913,23 @@ class BdvAccessibilityService : AccessibilityService() {
             lastFormActionAt = now
             return
         }
+        // Si BDV deja Continuar en gris con el monto escrito, confirmar el teclado
+        // (✓) y, si sigue gris, volver a pegar el monto.
+        val continueDisabled = findAllByExactText(root, "Continuar").let { n -> n.isNotEmpty() && n.none { it.isEnabled } }
+        if (continueDisabled) {
+            continueGreyTries++
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                amountField.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            }
+            if (continueGreyTries % 4 == 0) {
+                amountFormatAttempt = 3
+                val clear = Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+                }
+                amountField.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clear)
+                BotLog.add(prefs, "Continuar sigue gris con el monto; vuelvo a pegar el monto.")
+            }
+        } else continueGreyTries = 0
         if (tapLabel("Continuar")) {
             prefs.edit()
                 .putString("last_probe_amount_usd", target.toString())
@@ -1920,6 +1938,19 @@ class BdvAccessibilityService : AccessibilityService() {
             status("Monto ${BigDecimal.valueOf(target).stripTrailingZeros().toPlainString()} USD listo; tocando Continuar.")
         }
         lastFormActionAt = now
+    }
+
+    private fun findAllByExactText(root: AccessibilityNodeInfo?, label: String): List<AccessibilityNodeInfo> {
+        val out = mutableListOf<AccessibilityNodeInfo>()
+        val want = plainText(label)
+        fun w(n: AccessibilityNodeInfo?) {
+            if (n == null || out.size > 10) return
+            val t = n.text?.toString() ?: n.contentDescription?.toString()
+            if (t != null && plainText(t) == want && n.isVisibleToUser) out.add(n)
+            for (i in 0 until n.childCount) w(n.getChild(i))
+        }
+        w(root)
+        return out
     }
 
     private fun sendTap(x: Float, y: Float): Boolean {
@@ -2073,7 +2104,13 @@ class BdvAccessibilityService : AccessibilityService() {
                 it == "destino de los fondos" || it.startsWith("monto máximo") ||
                 it.startsWith("actividad economica") || it.startsWith("actividad económica") ||
                 it.matches(Regex("""monto\s*\(usd\)"""))
-        }
+        } ||
+            // Tras elegir una cuenta, BDV junta el rótulo con el número
+            // ("Cuenta destino: 0102****1605"): reconocerlo igual como formulario.
+            screenName.startsWith("Pantalla") ||
+            pj.contains("cuenta a debitar") || pj.contains("cuenta destino") ||
+            pj.contains("destino de los fondos") || pj.contains("actividad economica") ||
+            lower.any { it == "limpiar" }
         val nowHb = System.currentTimeMillis()
         // Una lista (cuentas / destino / actividad) puede abrirse en otra ventana
         // sin los rótulos del formulario: seguir en el formulario, no navegar.
@@ -2180,6 +2217,10 @@ class BdvAccessibilityService : AccessibilityService() {
      */
     private fun tapRemembered(prefs: android.content.SharedPreferences, compra: Boolean): Boolean {
         val p = (if (compra) rememberedCompra else rememberedDivisas) ?: return false
+        // Nunca tocar la posición recordada dentro de los formularios de compra.
+        if (lastScreenName.startsWith("Pantalla") || lastScreenName.startsWith("Comprobante") ||
+            prefs.getBoolean("final_continue_sent", false) ||
+            System.currentTimeMillis() - lastFormActionAt < 6000L) return false
         val now = System.currentTimeMillis()
         if (now - hbLastTapAt < 4000L || now - lastDivisasGestureAt < 1500L || now - lastCompraGestureAt < 700L) return false
         if (!sendTap(p.x, p.y)) return false
