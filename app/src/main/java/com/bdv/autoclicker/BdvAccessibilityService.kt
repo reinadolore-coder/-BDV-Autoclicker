@@ -614,6 +614,8 @@ class BdvAccessibilityService : AccessibilityService() {
                 if (text.isNotBlank()) labels.add(text)
                 if (desc.isNotBlank()) labels.add(desc)
             }
+            // BDV pone "Monto:", "Cuenta destino:" como rótulo (hint) del campo.
+            node.hintText?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { labels.add(it.trimEnd(':').trim()) }
             for (i in 0 until node.childCount) collect(node.getChild(i))
         }
 
@@ -1654,6 +1656,13 @@ class BdvAccessibilityService : AccessibilityService() {
                     if (!t.isNullOrBlank()) ls.add(L(t.trim(), plainText(t), r))
                 }
             }
+            if (n.isVisibleToUser) {
+                val h = n.hintText?.toString()
+                if (!h.isNullOrBlank()) {
+                    val r = android.graphics.Rect(); n.getBoundsInScreen(r)
+                    ls.add(L(h.trim(), plainText(h), r))
+                }
+            }
             for (i in 0 until n.childCount) walk(n.getChild(i))
         }
         walk(root)
@@ -1865,7 +1874,16 @@ class BdvAccessibilityService : AccessibilityService() {
                 for (i in 0 until n.childCount) ed(n.getChild(i))
             }
             ed(root)
-            amountField = editables.singleOrNull()
+            val acct = Regex("""\d{4}[\d*•xX ]{4,}\d{3,4}""")
+            amountField = editables.firstOrNull { plainText(it.hintText?.toString().orEmpty()).startsWith("monto") }
+                ?: editables.firstOrNull { plainText(it.text?.toString().orEmpty()).startsWith("monto") }
+                ?: editables.filter { e ->
+                    val t = e.text?.toString().orEmpty()
+                    !acct.containsMatchIn(t) && !plainText(e.hintText?.toString().orEmpty()).startsWith("cuenta")
+                }.let { c ->
+                    c.firstOrNull { (it.inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_NUMBER } ?: c.singleOrNull()
+                }
+            if (amountField == null) BotLog.add(prefs, "Pantalla 2: no encuentro la casilla Monto (${editables.size} campos editables).")
         }
         if (amountField == null) {
             if (bothAccountsSeenAt == 0L) bothAccountsSeenAt = now
@@ -1889,7 +1907,9 @@ class BdvAccessibilityService : AccessibilityService() {
         if (current == null || kotlin.math.abs(current - target) > 0.001) {
             val whole = BigDecimal.valueOf(target).stripTrailingZeros().toPlainString()
             val cents = String.format(Locale.US, "%.2f", target)
-            val formats = listOf(whole, cents.replace('.', ','), cents.replace(".", ""))
+            // La casilla Monto de BDV escribe de derecha a izquierda (27 → 0,27),
+            // así que 50 USD se envía como "5000" → 50,00. Se verifica lo que quedó.
+            val formats = listOf(cents.replace(".", ""), cents.replace('.', ','), whole)
             val text = formats[amountFormatAttempt % formats.size]
             amountFormatAttempt++
             val args = Bundle().apply {
@@ -2026,6 +2046,11 @@ class BdvAccessibilityService : AccessibilityService() {
                 n.text?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { items.add(Item(it, r)) }
                 n.contentDescription?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { items.add(Item(it, r)) }
             }
+            if (n.isVisibleToUser) {
+                n.hintText?.toString()?.trim()?.trimEnd(':')?.trim()?.takeIf { it.isNotBlank() }?.let {
+                    val r = android.graphics.Rect(); n.getBoundsInScreen(r); items.add(Item(it, r))
+                }
+            }
             for (i in 0 until n.childCount) walk(n.getChild(i))
         }
         walk(root)
@@ -2042,6 +2067,7 @@ class BdvAccessibilityService : AccessibilityService() {
             pj.contains("destino de los fondos") || pj.contains("actividad economica") -> "Pantalla 3: destino y actividad"
             lower.any { it == "monto" || it.startsWith("monto (") } -> "Pantalla 2: cuentas y monto"
             pj.contains("cuenta a debitar") || pj.contains("cuenta destino") -> "Pantalla 1: elegir cuentas"
+            pj.contains("saldo disponible") && lower.any { it == "continuar" } -> "Pantalla de compra (cuentas/monto)"
             lower.contains("venta") && lower.contains("retiro") -> "Submenú de Divisas abierto"
             pj.contains("comprobante") || pj.contains("exitos") -> "Comprobante / resultado"
             lower.any { it == "divisas" } -> "Inicio o barra inferior de BDV"
@@ -2118,7 +2144,9 @@ class BdvAccessibilityService : AccessibilityService() {
             screenName.startsWith("Pantalla") ||
             pj.contains("cuenta a debitar") || pj.contains("cuenta destino") ||
             pj.contains("destino de los fondos") || pj.contains("actividad economica") ||
-            lower.any { it == "limpiar" }
+            lower.any { it == "limpiar" } ||
+            (pj.contains("saldo disponible") && lower.any { it == "continuar" }) ||
+            lower.any { it.startsWith("monto inferior") || it.startsWith("debes introducir un monto") }
         val nowHb = System.currentTimeMillis()
         // Una lista (cuentas / destino / actividad) puede abrirse en otra ventana
         // sin los rótulos del formulario: seguir en el formulario, no navegar.
