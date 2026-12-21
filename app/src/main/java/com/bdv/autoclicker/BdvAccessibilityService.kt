@@ -1658,7 +1658,10 @@ class BdvAccessibilityService : AccessibilityService() {
         }
         walk(root)
         val joined = ls.joinToString(" ") { it.plain }
-        fun status(msg: String) { prefs.edit().putString("last_service_status", msg).apply() }
+        fun status(msg: String) {
+            prefs.edit().putString("last_service_status", msg).apply()
+            BotLog.add(prefs, msg)
+        }
         fun tapRect(r: android.graphics.Rect, below: Boolean = false): Boolean {
             if (r.isEmpty) return false
             val y = if (below) r.bottom + r.height().toFloat() else r.exactCenterY()
@@ -1918,6 +1921,11 @@ class BdvAccessibilityService : AccessibilityService() {
         val continueDisabled = findAllByExactText(root, "Continuar").let { n -> n.isNotEmpty() && n.none { it.isEnabled } }
         if (continueDisabled) {
             continueGreyTries++
+            // Como haces tú a mano: tocar la casilla Monto y luego ✓ para que BDV reactive Continuar.
+            val fr = android.graphics.Rect()
+            amountField.getBoundsInScreen(fr)
+            if (!fr.isEmpty) sendTap(fr.exactCenterX(), fr.exactCenterY())
+            status("Continuar en gris: toco Monto y ✓ para reactivarlo.")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 amountField.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
             }
