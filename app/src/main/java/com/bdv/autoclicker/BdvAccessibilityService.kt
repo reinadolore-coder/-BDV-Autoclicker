@@ -51,6 +51,13 @@ class BdvAccessibilityService : AccessibilityService() {
         private const val FORM_STEP = true
     }
     private var heartbeatCycles = 0
+    // Diagnóstico del latido: por qué no está tocando y desde cuándo.
+    private var hbLastTapAt = 0L
+    private var hbWaitReason = ""
+    private var hbWaitSince = 0L
+    private var hbWaitLogged = ""
+    private var ocrInFlightSince = 0L
+    private var lastEventOcrAt = 0L
     private var lastNoticeTapAt = 0L
     private var lastHeartbeatOcrAt = 0L
     private var lastNotice = ""
@@ -1920,12 +1927,30 @@ class BdvAccessibilityService : AccessibilityService() {
      *  4. Si el submenú está cerrado, vuelve a tocar Divisas en la barra inferior.
      * Repite sin límite de ciclos. Solo PAUSAR BOT lo detiene.
      */
+    /** Anota en el registro por qué el latido está esperando (si dura más de 3 s). */
+    private fun hbWait(prefs: android.content.SharedPreferences, reason: String) {
+        val now = System.currentTimeMillis()
+        if (reason != hbWaitReason) { hbWaitReason = reason; hbWaitSince = now }
+        if (now - hbWaitSince >= 3000L && hbWaitLogged != reason) {
+            hbWaitLogged = reason
+            BotLog.add(prefs, "⏸ Ciclo $heartbeatCycles esperando: $reason")
+        }
+    }
+
+    private fun hbTapped() {
+        hbLastTapAt = System.currentTimeMillis()
+        hbWaitReason = ""
+        hbWaitLogged = ""
+    }
+
     private fun heartbeatStep(prefs: android.content.SharedPreferences) {
         val power = getSystemService(POWER_SERVICE) as PowerManager
         val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
-        if (!power.isInteractive || keyguard.isKeyguardLocked) return
+        if (!power.isInteractive || keyguard.isKeyguardLocked) {
+            hbWait(prefs, "pantalla apagada o bloqueada"); return
+        }
         val expected = prefs.getString("bdv_package", "").orEmpty().ifBlank { lastBdvPackage }
-        if (expected.isBlank()) return
+        if (expected.isBlank()) { hbWait(prefs, "no sé cuál es la app BDV (ábrela desde Iniciar asistente)"); return }
         val active = rootInActiveWindow
         val root = when {
             active == null -> try {
@@ -1934,7 +1959,11 @@ class BdvAccessibilityService : AccessibilityService() {
             } catch (_: Exception) { null }
             active.packageName?.toString() == expected -> active
             else -> null
-        } ?: return
+        }
+        if (root == null) {
+            hbWait(prefs, "BDV no está al frente (ventana: ${active?.packageName ?: "ninguna"})")
+            return
+        }
 
         data class Item(val text: String, val rect: android.graphics.Rect)
         val items = mutableListOf<Item>()
@@ -2046,6 +2075,7 @@ class BdvAccessibilityService : AccessibilityService() {
         // Después del último Continuar, dar tiempo a BDV antes de volver a navegar.
         val finalAt = prefs.getLong("final_continue_at", 0L)
         if (finalAt > 0 && nowHb - finalAt < 8000L) {
+            hbWait(prefs, "respuesta de BDV tras Continuar")
             prefs.edit().putString("last_service_status", "Esperando respuesta de BDV…").apply()
             return
         }
@@ -2053,8 +2083,9 @@ class BdvAccessibilityService : AccessibilityService() {
             "huella", "biométr", "biometric", "número de comprobante", "numero de comprobante",
             "límite de tu compra diaria", "limite de tu compra diaria"
         ).any { joined.contains(it) }
-        if (blocked) return
+        if (blocked) { hbWait(prefs, "BDV pide huella / comprobante"); return }
         if (lower.any { it.startsWith("realizando operaci") }) {
+            hbWait(prefs, "BDV procesando")
             prefs.edit().putString("last_service_status", "Autoclic ciclo $heartbeatCycles: BDV procesando…").apply()
             return
         }
@@ -2091,13 +2122,18 @@ class BdvAccessibilityService : AccessibilityService() {
                     it.rect.centerY() >= (display.y * 0.40f).toInt() &&
                     it.rect.centerY() <= (display.y * 0.97f).toInt()
             }.distinctBy { it.rect.flattenToString() }
-            if (compra.size == 1 && now - lastCompraGestureAt >= 800L) {
-                lastCompraGestureAt = now
-                val r = compra.first().rect
-                if (sendTap(r.exactCenterX(), r.exactCenterY())) {
-                    prefs.edit().putString("last_service_status", "Autoclic ciclo $heartbeatCycles: tocando Compra.").apply()
+            if (compra.isNotEmpty()) {
+                if (now - lastCompraGestureAt >= 800L) {
+                    lastCompraGestureAt = now
+                    // Si BDV expone Compra dos veces (texto y contenedor), usar la más pequeña.
+                    val r = compra.minByOrNull { it.rect.width() * it.rect.height() }!!.rect
+                    if (sendTap(r.exactCenterX(), r.exactCenterY())) {
+                        hbTapped()
+                        prefs.edit().putString("last_service_status", "Autoclic ciclo $heartbeatCycles: tocando Compra.").apply()
+                    }
                 }
-            } else if (compra.isEmpty()) {
+            } else {
+                hbWait(prefs, "submenú abierto pero no veo Compra (probando OCR)")
                 heartbeatOcr(expected, prefs)
             }
             return
@@ -2107,11 +2143,12 @@ class BdvAccessibilityService : AccessibilityService() {
             it.text.trim().equals("Divisas", true) && !it.rect.isEmpty &&
                 it.rect.centerY() >= (display.y * 0.85f).toInt()
         }.distinctBy { it.rect.flattenToString() }
-        if (divisas.size == 1) {
+        if (divisas.isNotEmpty()) {
             if (now - lastDivisasGestureAt >= 1500L && now - lastCompraGestureAt >= 700L) {
                 lastDivisasGestureAt = now
-                val r = divisas.first().rect
+                val r = divisas.minByOrNull { it.rect.width() * it.rect.height() }!!.rect
                 if (sendTap(r.exactCenterX(), r.exactCenterY())) {
+                    hbTapped()
                     heartbeatCycles++
                     prefs.edit().putString("last_service_status", "Autoclic ciclo $heartbeatCycles: abriendo Divisas.").apply()
                 }
@@ -2119,6 +2156,7 @@ class BdvAccessibilityService : AccessibilityService() {
             return
         }
         // Android no expuso Divisas/Compra: leer la pantalla con OCR y tocar.
+        hbWait(prefs, "no encuentro Divisas ni Compra en pantalla (probando OCR)")
         heartbeatOcr(expected, prefs)
     }
 
@@ -2126,10 +2164,13 @@ class BdvAccessibilityService : AccessibilityService() {
     private fun heartbeatOcr(expected: String, prefs: android.content.SharedPreferences) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         val now = System.currentTimeMillis()
+        // Si una lectura OCR quedó colgada, liberarla para no congelar el ciclo.
+        if (ocrInFlight && now - ocrInFlightSince > 6000L) ocrInFlight = false
         if (ocrInFlight || now - lastHeartbeatOcrAt < 1500L || now - lastScreenshotRequestAt < 900L) return
         lastHeartbeatOcrAt = now
         lastScreenshotRequestAt = now
         ocrInFlight = true
+        ocrInFlightSince = now
         try {
             takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
                 override fun onSuccess(screenshot: ScreenshotResult) {
@@ -2177,6 +2218,7 @@ class BdvAccessibilityService : AccessibilityService() {
                                         val y = box.exactCenterY() * display.y / bitmap.height
                                         val t = System.currentTimeMillis()
                                         if (sendTap(x, y)) {
+                                            hbTapped()
                                             if (submenu) {
                                                 lastCompraGestureAt = t
                                                 prefs.edit().putString("last_service_status", "Autoclic ciclo $heartbeatCycles: tocando Compra (OCR).").apply()
@@ -2445,11 +2487,20 @@ class BdvAccessibilityService : AccessibilityService() {
         // El OCR queda solo para leer saldos/límites; la navegación la hace el latido.
         val allowNavigationTaps = LEGACY_NAVIGATION && allowNavigationTapsRequested
         val now = System.currentTimeMillis()
-        // La navegación Divisas -> Compra se vigila principalmente por accesibilidad
-        // cada 500 ms. OCR queda como respaldo, sin imponer una pausa fija de 2,6 s.
+        // Mientras el latido navega Divisas -> Compra, esta lectura (solo saldos)
+        // no debe acaparar las capturas de pantalla que el latido necesita.
+        val navigating = lastScreenName.startsWith("Submenú") || lastScreenName.startsWith("Inicio") ||
+            lastScreenName == "Pantalla no reconocida" || lastScreenName.startsWith("Aviso")
+        if (!LEGACY_NAVIGATION && navigating &&
+            getSharedPreferences("bdv_state", MODE_PRIVATE).getBoolean("automation_active", false)) {
+            if (now - lastEventOcrAt < 8000L) return
+        }
+        if (ocrInFlight && now - ocrInFlightSince > 6000L) ocrInFlight = false
         if (ocrInFlight || now - lastOcrTapAt < 500 || now - lastScreenshotRequestAt < 900) return
+        lastEventOcrAt = now
         lastScreenshotRequestAt = now
         ocrInFlight = true
+        ocrInFlightSince = now
         try {
             takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
                 override fun onSuccess(screenshot: ScreenshotResult) {
