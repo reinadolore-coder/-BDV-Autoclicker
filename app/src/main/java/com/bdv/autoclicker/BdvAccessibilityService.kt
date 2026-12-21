@@ -317,6 +317,10 @@ class BdvAccessibilityService : AccessibilityService() {
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         val active = prefs.getBoolean("automation_active", false)
         floatingStartButton?.text = if (active) "PAUSAR BOT" else "START"
+        // Mientras el bot trabaja, la pantalla no se apaga (los toques del bot
+        // no cuentan para Android como actividad del usuario).
+        floatingStartButton?.keepScreenOn = active
+        logOverlay?.keepScreenOn = active
         floatingStartButton?.contentDescription = if (active) {
             prefs.getString("last_service_status", "Automatización activa").orEmpty()
         } else {
@@ -1569,8 +1573,12 @@ class BdvAccessibilityService : AccessibilityService() {
         fun tick() {
             if (!prefs.getBoolean("automation_active", false)) {
                 heartbeatActive = false
+                floatingStartButton?.keepScreenOn = false
+                logOverlay?.keepScreenOn = false
                 return
             }
+            if (floatingStartButton?.keepScreenOn == false) floatingStartButton?.keepScreenOn = true
+            if (logOverlay?.keepScreenOn == false) logOverlay?.keepScreenOn = true
             try { heartbeatStep(prefs) } catch (_: Exception) { }
             mainHandler.postDelayed({ tick() }, 500L)
         }
