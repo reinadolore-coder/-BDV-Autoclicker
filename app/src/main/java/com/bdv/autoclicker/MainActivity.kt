@@ -143,11 +143,11 @@ class MainActivity : Activity() {
         val bdvSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         bdvSectionView = bdvSection
         val topCards = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.TOP
         }
         val rateCard = card()
-        rateCard.addView(sectionTitle("📈 TASA BCV", ""))
+        rateCard.addView(sectionTitle("📈 TASA BCV DEL DÍA", ""))
         bcvRate = EditText(this).apply {
             hint = "Tasa de hoy"
             inputType = 8194
@@ -164,16 +164,16 @@ class MainActivity : Activity() {
             setPadding(0, dp(5), 0, dp(2))
         }
         rateCard.addView(rateStatus)
-        rateCard.addView(actionButton("↻ Actualizar", cyan) { fetchBcvRate() }.apply {
+        rateCard.addView(actionButton("↻ Actualizar tasa", cyan) { fetchBcvRate() }.apply {
             textSize = 14f
             minHeight = dp(38)
             setPadding(dp(6), dp(2), dp(6), dp(2))
         }, fullWidth())
-        topCards.addView(rateCard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-        topCards.addView(space(6).apply { layoutParams = LinearLayout.LayoutParams(dp(6), 1) })
+        topCards.addView(rateCard, fullWidth())
+        topCards.addView(space(8))
 
         val amountCard = card()
-        amountCard.addView(sectionTitle("💵 MONTO USD", ""))
+        amountCard.addView(sectionTitle("💵 MONTO A COMPRAR · USD", ""))
         amount = EditText(this).apply {
             hint = "Ejemplo: 300 USD"
             inputType = 8194
@@ -207,7 +207,7 @@ class MainActivity : Activity() {
         amount.hint = "Ej: 100"
         amountCard.addView(amount, fullWidth())
         commissionCheckBox = CheckBox(this).apply {
-            text = "Comisión 0,5 %"
+            text = "Incluir comisión del 0,5 %"
             textSize = 13f
             setTextColor(Color.WHITE)
             isChecked = getSharedPreferences("bdv_state", MODE_PRIVATE)
@@ -223,13 +223,14 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, dp(2))
         }
         amountCard.addView(limitStatus)
-        topCards.addView(amountCard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        topCards.addView(amountCard, fullWidth())
+        topCards.addView(space(8))
         bdvSection.addView(topCards, fullWidth())
 
         // Saldos y datos del formulario comparten una fila compacta.
         bdvSection.addView(space(6))
         val middleCards = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.TOP
         }
         val accountCard = card()
@@ -244,14 +245,13 @@ class MainActivity : Activity() {
         accountCard.addView(actionButton("Limpiar", amber) {
             clearBalances()
         }, fullWidth())
-        middleCards.addView(accountCard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-        middleCards.addView(space(6).apply { layoutParams = LinearLayout.LayoutParams(dp(6), 1) })
+        middleCards.addView(accountCard, fullWidth())
         
         // Dos listas preconfiguradas que corresponden exactamente a los campos
         // del formulario grande de BDV. Se eligen aquí una sola vez y el servicio
         // usa estos valores guardados al llegar a cada desplegable.
         val formChoiceCard = card()
-        formChoiceCard.addView(sectionTitle("📝 FORMULARIO", ""))
+        formChoiceCard.addView(sectionTitle("📝 DATOS DEL FORMULARIO", ""))
         fun choiceRow(title: String, key: String, options: List<String>) {
             val accountPrefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
             formChoiceCard.addView(text(title, 12f, muted, true).apply { setPadding(0, dp(4), 0, dp(3)) })
@@ -300,7 +300,7 @@ class MainActivity : Activity() {
             formChoiceCard.addView(spinner, fullWidth())
             formChoiceCard.addView(space(5))
         }
-        choiceRow("Destino", "funds_destination", listOf(
+        choiceRow("Destino de los fondos", "funds_destination", listOf(
             "Selecciona una opción",
             "Materia prima",
             "Sueldos y Salarios",
@@ -315,7 +315,7 @@ class MainActivity : Activity() {
             "Mobiliario y equipos",
             "Otros"
         ))
-        choiceRow("Actividad", "economic_activity", listOf(
+        choiceRow("Actividades económicas", "economic_activity", listOf(
             "Selecciona una opción",
             "Agricultura, Silvicultura y pesca",
             "Explotación de minas y canteras",
@@ -340,7 +340,7 @@ class MainActivity : Activity() {
             "Actividades de organizaciones y órganos extraterritoriales",
             "No aplica (Únicamente para clientes Personas Naturales)"
         ))
-        middleCards.addView(formChoiceCard, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        topCards.addView(formChoiceCard, fullWidth())
         bdvSection.addView(middleCards, fullWidth())
         bdvSection.addView(space(6))
         val totalCard = LinearLayout(this).apply {
@@ -731,7 +731,7 @@ class MainActivity : Activity() {
 
     /** Aviso "El bot no está activo" con el tema oscuro de la app (sin fondo blanco). */
     private fun showBotInactiveDialog() {
-        val dialog = android.app.Dialog(this)
+        val dialog = android.app.Dialog(this, android.R.style.Theme_Material_Dialog_NoActionBar)
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
