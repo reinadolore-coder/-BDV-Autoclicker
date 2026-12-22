@@ -106,6 +106,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
     private var screen = ""
     private var screenSince = 0L
     private var declTapAt = 0L
+    private var lastDumpAt = 0L
 
     private fun prefs() = svc.getSharedPreferences("bdv_state", Context.MODE_PRIVATE)
 
@@ -250,15 +251,19 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         val joined = nodes.joinToString(" | ") { it.plain }
         fun has(s: String) = joined.contains(s)
 
+        // Indicador "N de 4" del círculo (puede venir como "1 de 4", "1de4" o partido).
+        val indicador = Regex("""(?:^|[^0-9])([1-4]) ?de ?4(?:[^0-9]|$)""").find(joined)?.groupValues?.get(1)?.toIntOrNull()
         val newScreen = when {
             has("compra fue exitosa") || (has("listo") && has("exitosa")) -> "exito"
             has("algo ha salido mal") -> "error"
             has("sesion ha expirado") || has("sesion expirada") || has("su sesion ha finalizado") || has("tu sesion ha finalizado") -> "sesion"
             has("saldo insuficiente") || has("fondos insuficientes") -> "saldo"
-            stepIs(nodes, 4, "declaracion jurada") || has("acepto la declaracion jurada") -> "paso4"
-            stepIs(nodes, 3, "verifica tu operacion") -> "paso3"
-            stepIs(nodes, 2, "completa los datos") -> "paso2"
-            stepIs(nodes, 1, "ingresa el monto a comprar") -> "paso1"
+            indicador == 4 || stepIs(nodes, 4, "declaracion jurada") || has("acepto la declaracion jurada") -> "paso4"
+            indicador == 3 || stepIs(nodes, 3, "verifica tu operacion") || has("para ejecutar la operacion, valida") -> "paso3"
+            indicador == 2 || stepIs(nodes, 2, "completa los datos") ||
+                (has("desde mi cuenta") && has("origen de los fondos")) -> "paso2"
+            indicador == 1 || stepIs(nodes, 1, "ingresa el monto a comprar") || has("ingresa el monto a comprar") ||
+                has("tipo de moneda") || has("monto a comprar (usd)") -> "paso1"
             else -> "otro"
         }
         if (newScreen != screen) {
@@ -290,7 +295,18 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             "paso3" -> pressButton(p, nodes, "Aceptar", "Mercantil paso 3: Verifica tu operación → Aceptar.")
             "paso2" -> paso2(p, nodes)
             "paso1" -> paso1(p, nodes, all)
-            else -> navegar(p, nodes, web)
+            else -> {
+                // Si no reconozco la pantalla por más de 3 s, dejo en el registro
+                // los textos que veo para poder corregirlo.
+                val now = System.currentTimeMillis()
+                if (now - screenSince > 3000L && now - lastDumpAt > 15000L) {
+                    lastDumpAt = now
+                    val muestra = nodes.filter { onScreen(it.rect) }.map { it.text.replace(Regex("\\s+"), " ").take(30) }
+                        .distinct().take(14).joinToString(" · ")
+                    BotLog.add(p, "Mercantil: pantalla no reconocida. Veo: $muestra")
+                }
+                navegar(p, nodes, web)
+            }
         }
     }
 
@@ -309,8 +325,18 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             status(p, "Mercantil: inicia sesión; el bot sigue esperando.")
             return
         }
-        val compra = nodes.firstOrNull { it.plain == "compra de divisas" && onScreen(it.rect) }
-        val menuAbierto = nodes.any { it.plain == "venta de divisas" } || nodes.any { it.plain == "envio de fondos" }
+        // Ya estoy dentro de Compra de divisas (solo cargando): no volver a tocar
+        // el título de la página como si fuera la opción del menú.
+        if (nodes.any { it.plain == "datos de la compra" || it.plain == "borrar datos" || it.plain.startsWith("selecciona el tipo de moneda") }) {
+            status(p, "Mercantil: en Compra de divisas, esperando que cargue el paso 1.")
+            return
+        }
+        val menuAbierto = nodes.any { it.plain == "venta de divisas" && onScreen(it.rect) } ||
+            nodes.any { it.plain == "envio de fondos" && onScreen(it.rect) }
+        // La opción del menú está junto a "Venta de divisas"; el título de la página no.
+        val venta = nodes.firstOrNull { it.plain == "venta de divisas" && onScreen(it.rect) }
+        val compra = nodes.filter { it.plain == "compra de divisas" && onScreen(it.rect) }
+            .minByOrNull { if (venta == null) 0 else kotlin.math.abs(it.rect.centerY() - venta.rect.centerY()) }
         if (compra != null && menuAbierto) {
             if (canAct("nav:compra", 900L)) { click(compra.node); status(p, "Mercantil: menú → Compra de divisas.") }
             return
@@ -342,9 +368,17 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         // 1. Tipo de moneda: Dólares
         val usdLabel = nodes.any { it.plain.startsWith("monto a comprar (usd)") }
         if (!usdLabel) {
-            val dol = nodes.firstOrNull { it.plain.endsWith("dolares") && it.plain.length < 16 }
-            if (dol != null && canAct("p1:dolares", 800L)) {
-                click(dol.node)
+            val dol = nodes.firstOrNull { (it.plain.endsWith("dolares") || it.plain.contains("dolares")) && it.plain.length < 20 && onScreen(it.rect) }
+                ?: nodes.firstOrNull { it.plain.contains("dolares") && it.plain.length < 20 }
+            if (dol == null) {
+                status(p, "Mercantil paso 1: no encuentro el botón Dólares todavía.")
+                return
+            }
+            if (canAct("p1:dolares", 800L)) {
+                // Tocar el botón por su centro en pantalla: en la web el texto
+                // no siempre es el elemento que recibe el clic.
+                val r = dol.rect
+                if (onScreen(r)) tap(r.exactCenterX(), r.exactCenterY()) else click(dol.node)
                 status(p, "Mercantil paso 1: tocando Dólares.")
             }
             return
@@ -354,7 +388,10 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             val label = nodes.firstOrNull { it.plain.startsWith("monto a comprar (usd)") }
             if (label == null || eds.size <= 1) eds.firstOrNull()
             else eds.minByOrNull { val r = Rect(); it.getBoundsInScreen(r); kotlin.math.abs(r.top - label.rect.bottom) }
-        } ?: return
+        } ?: run {
+            status(p, "Mercantil paso 1: no encuentro la casilla Monto a comprar.")
+            return
+        }
         val current = parseEs(field.text?.toString().orEmpty())
         val ok = current != null && kotlin.math.abs(current - target) < 0.005
         if (!ok) {
@@ -380,7 +417,10 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             status(p, "Mercantil: listo en paso 1 con ${formatEs(target)} USD. Disparo a las ${p.getString(K_HORA, "")} (faltan ${faltan / 60} min ${faltan % 60} s).")
             return
         }
-        pressButton(p, nodes, "Continuar", "Mercantil paso 1: ${formatEs(target)} USD → Continuar.", 600L)
+        if (!pressButton(p, nodes, "Continuar", "Mercantil paso 1: ${formatEs(target)} USD → Continuar.", 600L)) {
+            if (button(nodes, "Continuar") == null)
+                status(p, "Mercantil paso 1: monto ${formatEs(target)} escrito, pero Continuar sigue gris.")
+        }
     }
 
     private fun paso2(p: SharedPreferences, nodes: List<N>) {
