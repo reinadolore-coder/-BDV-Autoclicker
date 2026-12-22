@@ -107,6 +107,10 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
     private var screenSince = 0L
     private var declTapAt = 0L
     private var lastDumpAt = 0L
+    /** Paso 2: campos ya elegidos por el bot y cuántas veces se abrió cada uno. */
+    private val p2Chosen = mutableSetOf<String>()
+    private val p2Opens = mutableMapOf<String, Int>()
+    private var p2DiagAt = 0L
 
     private fun prefs() = svc.getSharedPreferences("bdv_state", Context.MODE_PRIVATE)
 
@@ -118,7 +122,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
 
     fun reset() {
         lastActionAt = 0L; lastActionKey = ""; lastStatus = ""
-        pendingField = null; amountAttempt = 0; amountSetAt = 0L
+        pendingField = null; amountAttempt = 0; amountSetAt = 0L; p2Chosen.clear(); p2Opens.clear()
         cycles = 0; screen = ""; declTapAt = 0L
     }
 
@@ -281,6 +285,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             screen = newScreen
             screenSince = System.currentTimeMillis()
             pendingField = null
+            p2Chosen.clear(); p2Opens.clear()
             amountAttempt = 0
             amountSetAt = 0L
             declTapAt = 0L
@@ -444,28 +449,38 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             return
         }
         val labels = listOf("desde mi cuenta", "a mi cuenta", "origen de los fondos", "motivo de la compra")
-        val labelNodes = labels.associateWith { l -> nodes.firstOrNull { it.plain == l } }
-
-        fun valueOf(l: String): N? {
-            val lab = labelNodes[l] ?: return null
-            return nodes.asSequence()
-                .filter { it !== lab && it.plain !in labels && it.plain != "buscar..." && it.plain != "buscar" }
-                .filter { it.rect.top >= lab.rect.top + dp(4) && it.rect.top - lab.rect.bottom < dp(48) }
-                .filter { it.rect.right > lab.rect.left && it.rect.left < lab.rect.left + dp(260) }
-                .minByOrNull { it.rect.top }
+        // Se prefiere el rótulo visible en pantalla; Chrome puede repetir el texto en otras capas.
+        val labelNodes = labels.associateWith { l ->
+            val m = nodes.filter { it.plain == l }
+            m.firstOrNull { onScreen(it.rect) } ?: m.firstOrNull()
         }
-        val values = labels.associateWith { valueOf(it) }
-        val valueRects = values.values.filterNotNull().map { it.rect }
+        val labelTops = labelNodes.values.filterNotNull().map { it.rect.top }.sorted()
 
-        fun done(l: String): Boolean {
-            val v = values[l]?.plain ?: return false
-            if (v.startsWith("selecciona")) return false
-            return when (l) {
-                "desde mi cuenta" -> v.contains("corriente") || v.contains("cuenta")
-                "a mi cuenta" -> v.contains(account) || (!v.contains(other) && v.contains("usd"))
-                "origen de los fondos" -> v.contains(plain(origen))
-                else -> v.contains(plain(motivo))
+        /** Textos que hay entre este rótulo y el siguiente (la casilla del campo). */
+        fun band(l: String): List<N> {
+            val lab = labelNodes[l] ?: return emptyList()
+            val nextTop = labelTops.firstOrNull { it > lab.rect.top + dp(4) } ?: (lab.rect.bottom + dp(90))
+            val bottom = minOf(nextTop, lab.rect.bottom + dp(90))
+            return nodes.filter {
+                it !== lab && it.plain !in labels && it.plain != "buscar..." && it.plain != "buscar" &&
+                    it.rect.centerY() > lab.rect.bottom - dp(2) && it.rect.top < bottom
             }
+        }
+        fun valueOf(l: String): N? = band(l).filter { !it.plain.startsWith("bs.") && !it.plain.startsWith("usd.") }
+            .minByOrNull { it.rect.top }
+
+        fun valueOk(l: String, v: String): Boolean = when (l) {
+            "desde mi cuenta" -> v.contains("corriente") || v.contains("ahorro") || v.contains("••••") || v.contains("****")
+            "a mi cuenta" -> v.contains(account) || (!v.contains(other) && (v.contains("usd") || v.contains("extranjera")))
+            "origen de los fondos" -> v.contains(plain(origen))
+            else -> v.contains(plain(motivo))
+        }
+        fun done(l: String): Boolean {
+            val b = band(l)
+            if (b.any { valueOk(l, it.plain) }) return true
+            if (b.any { it.plain.startsWith("selecciona") }) return false
+            // Ya lo elegí en esta pantalla, o lo abrí 3 veces: no insistir (evita el bucle).
+            return l in p2Chosen || (p2Opens[l] ?: 0) >= 3
         }
 
         fun optionMatches(l: String, n: N): Boolean = when (l) {
@@ -475,41 +490,46 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             else -> n.plain == plain(motivo)
         }
 
-        // Lista abierta: tocar la opción deseada.
         val pf = pendingField
         if (pf != null) {
-            if (done(pf)) { pendingField = null }
-            else {
-                val opt = nodes.firstOrNull { n -> optionMatches(pf, n) && valueRects.none { it == n.rect } }
-                if (opt != null) {
-                    if (canAct("p2:opt:$pf", 500L)) {
-                        click(opt.node)
-                        status(p, "Mercantil paso 2: ${pf.replaceFirstChar { it.uppercase() }} → ${opt.text}.")
-                        pendingField = null
-                    }
-                    return
+            val valueRects = labels.mapNotNull { valueOf(it)?.rect }
+            val opt = nodes.firstOrNull { n -> optionMatches(pf, n) && valueRects.none { it == n.rect } }
+            if (opt != null) {
+                if (canAct("p2:opt:$pf", 500L)) {
+                    click(opt.node)
+                    p2Chosen.add(pf)
+                    status(p, "Mercantil paso 2: ${pf.replaceFirstChar { it.uppercase() }} → ${opt.text}.")
+                    pendingField = null
                 }
-                if (System.currentTimeMillis() - pendingFieldAt < 1800L) return
-                pendingField = null
+                return
             }
+            if (System.currentTimeMillis() - pendingFieldAt < 1800L) return
+            pendingField = null
         }
 
         for (l in labels) {
             if (done(l)) continue
-            val target = values[l] ?: labelNodes[l] ?: return
+            val target = valueOf(l) ?: labelNodes[l] ?: continue
             if (canAct("p2:open:$l", 900L)) {
                 val ok = click(target.node)
-                if (!ok && values[l] == null) {
+                if (!ok && valueOf(l) == null) {
                     val r = labelNodes[l]!!.rect
                     tap(r.exactCenterX(), (r.bottom + dp(18)).toFloat())
                 }
+                p2Opens[l] = (p2Opens[l] ?: 0) + 1
                 pendingField = l
                 pendingFieldAt = System.currentTimeMillis()
-                status(p, "Mercantil paso 2: abriendo ${l.replaceFirstChar { it.uppercase() }}.")
+                status(p, "Mercantil paso 2: abriendo ${l.replaceFirstChar { it.uppercase() }} (vez ${p2Opens[l]}).")
             }
             return
         }
-        pressButton(p, nodes, "Continuar", "Mercantil paso 2: datos completos → Continuar.", 600L)
+        if (!pressButton(p, nodes, "Continuar", "Mercantil paso 2: datos completos → Continuar.", 900L)) {
+            val now = System.currentTimeMillis()
+            if (button(nodes, "Continuar") == null && now - p2DiagAt > 5000L) {
+                p2DiagAt = now
+                status(p, "Mercantil paso 2: datos completos, pero no encuentro Continuar activo.")
+            }
+        }
     }
 
     private fun paso4(p: SharedPreferences, nodes: List<N>, all: List<AccessibilityNodeInfo>) {
