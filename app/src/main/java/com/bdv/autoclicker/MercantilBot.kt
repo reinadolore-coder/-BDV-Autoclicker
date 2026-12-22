@@ -155,11 +155,15 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         } catch (_: Exception) { null }
     }
 
-    private fun findWebView(n: AccessibilityNodeInfo?, depth: Int = 0): AccessibilityNodeInfo? {
-        if (n == null || depth > 40) return null
-        if (n.className?.toString() == "android.webkit.WebView") return n
-        for (i in 0 until n.childCount) findWebView(n.getChild(i), depth + 1)?.let { return it }
-        return null
+    private fun findWebView(n: AccessibilityNodeInfo?, depth: Int = 0): AccessibilityNodeInfo? =
+        findWebViews(n).firstOrNull()
+
+    /** Chrome puede tener varias vistas web (pestañas, página anterior). Se leen todas. */
+    private fun findWebViews(n: AccessibilityNodeInfo?, depth: Int = 0, out: MutableList<AccessibilityNodeInfo> = mutableListOf()): List<AccessibilityNodeInfo> {
+        if (n == null || depth > 40) return out
+        if (n.className?.toString() == "android.webkit.WebView") { out.add(n); return out }
+        for (i in 0 until n.childCount) findWebViews(n.getChild(i), depth + 1, out)
+        return out
     }
 
     private fun collect(root: AccessibilityNodeInfo, out: MutableList<N>, all: MutableList<AccessibilityNodeInfo>) {
@@ -168,7 +172,9 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             all.add(n)
             val t = (n.text?.toString()?.takeIf { it.isNotBlank() }
                 ?: n.contentDescription?.toString()?.takeIf { it.isNotBlank() })
-            if (t != null) {
+            // Solo lo que está visible: Chrome deja en la página textos ocultos
+            // (menú cerrado, avisos de error viejos) que confundían al bot.
+            if (t != null && n.isVisibleToUser) {
                 val r = Rect(); n.getBoundsInScreen(r)
                 out.add(N(n, t.trim(), plain(t), r))
             }
@@ -243,11 +249,16 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             status(p, "Mercantil: abre Chrome con la página de Mercantil (sesión iniciada).")
             return
         }
-        val web = findWebView(root) ?: root
+        val webs = findWebViews(root)
         val nodes = mutableListOf<N>()
         val all = mutableListOf<AccessibilityNodeInfo>()
-        collect(web, nodes, all)
-        if (nodes.isEmpty()) return
+        for (w in webs) collect(w, nodes, all)
+        if (nodes.size < 3) { nodes.clear(); all.clear(); collect(root, nodes, all) }
+        val web = webs.firstOrNull { val r = Rect(); it.getBoundsInScreen(r); r.height() > 0 } ?: root
+        if (nodes.isEmpty()) {
+            status(p, "Mercantil: Chrome todavía no deja leer la página. Esperando…")
+            return
+        }
         val joined = nodes.joinToString(" | ") { it.plain }
         fun has(s: String) = joined.contains(s)
 
@@ -255,7 +266,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         val indicador = Regex("""(?:^|[^0-9])([1-4]) ?de ?4(?:[^0-9]|$)""").find(joined)?.groupValues?.get(1)?.toIntOrNull()
         val newScreen = when {
             has("compra fue exitosa") || (has("listo") && has("exitosa")) -> "exito"
-            has("algo ha salido mal") -> "error"
+            has("algo ha salido mal") && nodes.any { it.plain == "regresar" && onScreen(it.rect) } -> "error"
             has("sesion ha expirado") || has("sesion expirada") || has("su sesion ha finalizado") || has("tu sesion ha finalizado") -> "sesion"
             has("saldo insuficiente") || has("fondos insuficientes") -> "saldo"
             indicador == 4 || stepIs(nodes, 4, "declaracion jurada") || has("acepto la declaracion jurada") -> "paso4"
@@ -384,7 +395,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             return
         }
         // 2. Monto
-        val field = all.filter { it.isEditable }.let { eds ->
+        val field = all.filter { it.isEditable && it.isVisibleToUser }.let { eds ->
             val label = nodes.firstOrNull { it.plain.startsWith("monto a comprar (usd)") }
             if (label == null || eds.size <= 1) eds.firstOrNull()
             else eds.minByOrNull { val r = Rect(); it.getBoundsInScreen(r); kotlin.math.abs(r.top - label.rect.bottom) }
