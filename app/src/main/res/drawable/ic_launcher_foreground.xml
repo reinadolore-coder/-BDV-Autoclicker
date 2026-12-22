@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Flechas de intercambio -->
+    <path android:strokeColor="#34D399" android:strokeWidth="4" android:strokeLineCap="round" android:pathData="M26.75,44.08 A29,29 0 0,1 75.55,34.60"/>
+    <path android:fillColor="#34D399" android:pathData="M79.25,39.22 L78.39,29.99 L70.51,36.15 Z"/>
+    <path android:strokeColor="#34D399" android:strokeWidth="4" android:strokeLineCap="round" android:pathData="M81.25,63.92 A29,29 0 0,1 32.45,73.40"/>
+    <path android:fillColor="#34D399" android:pathData="M28.75,68.78 L29.61,78.01 L37.49,71.85 Z"/>
+    <!-- Moneda -->
+    <path android:fillColor="#F5B82E" android:strokeColor="#FFE08A" android:strokeWidth="1.6"
+        android:pathData="M54,34 A20,20 0 1,1 53.99,34 Z"/>
+    <path android:strokeColor="#0B1B3A" android:strokeWidth="3.6" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M60.5,46.5 C59.3,44.2 57,43 54,43 C50.2,43 47.5,45 47.5,48.2 C47.5,51.5 50.3,52.6 54,53.6 C57.9,54.6 60.8,55.9 60.8,59.6 C60.8,63 57.9,65 54,65 C50.6,65 48,63.6 46.9,61"/>
+    <path android:strokeColor="#0B1B3A" android:strokeWidth="3.6" android:strokeLineCap="round" android:pathData="M54,38.5 L54,69.5"/>
+</vector>

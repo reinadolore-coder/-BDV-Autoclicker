@@ -52,6 +52,8 @@ class MainActivity : Activity() {
     private var mercSectionView: View? = null
     private var startButtonView: Button? = null
     private var bankButtons: Pair<Button, Button>? = null
+    private var statusDot: View? = null
+    private var statusAction: Button? = null
     private val logRefreshTask = object : Runnable {
         override fun run() {
             refreshBotLog()
@@ -75,12 +77,18 @@ class MainActivity : Activity() {
     private val rateEndpoint = "https://bcv.today/api/v1/rate.json"
 
     // Paleta: fondo oscuro neutro, tarjetas lisas, un solo azul de acción.
-    private val navy = Color.rgb(6, 20, 44)        // #06142C fondo
-    private val surface = Color.rgb(11, 34, 74)    // #0B224A tarjetas
-    private val line = Color.rgb(46, 95, 163)      // #2E5FA3 bordes
-    private val primary = Color.rgb(14, 99, 201)   // #0E63C9 acción
+    // Paleta "noche bancaria": azul muy oscuro, tarjetas azul pizarra,
+    // verde esmeralda para la acción principal y celeste para acciones secundarias.
+    private val navy = Color.rgb(8, 17, 36)        // #081124 fondo
+    private val surface = Color.rgb(16, 30, 58)    // #101E3A tarjetas
+    private val line = Color.rgb(38, 64, 110)      // #26406E bordes
+    private val primary = Color.rgb(16, 185, 129)  // #10B981 acción principal
+    private val primaryDark = Color.rgb(5, 150, 105) // #059669
     private val blue = Color.rgb(10, 61, 143)      // #0A3D8F
-    private val cyan = primary
+    private val cyan = Color.rgb(56, 189, 248)     // #38BDF8 acciones secundarias
+    private val coral = Color.rgb(248, 113, 113)   // #F87171 borrar/limpiar
+    private val bdvRed = Color.rgb(215, 25, 32)    // #D71920
+    private val mercBlue = Color.rgb(0, 82, 180)   // #0052B4
     private val ink = Color.WHITE
     private val muted = Color.rgb(190, 207, 231)
     private val pale = navy
@@ -88,7 +96,7 @@ class MainActivity : Activity() {
     private val fieldBlue = Color.rgb(7, 27, 59)
     private val fieldText = Color.WHITE
     private val green = Color.rgb(118, 220, 164)
-    private val amber = Color.rgb(184, 115, 20)    // #B87314
+    private val amber = coral
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -132,7 +140,7 @@ class MainActivity : Activity() {
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(10), dp(14), dp(10))
-            background = rounded(intArrayOf(Color.rgb(5, 72, 176), Color.rgb(0, 119, 238)), 18)
+            background = rounded(intArrayOf(Color.rgb(12, 40, 92), Color.rgb(9, 94, 120)), 18, line)
         }
         hero.addView(text("💱  Compra de divisas", 20f, Color.WHITE, true))
         content.addView(hero, fullWidth())
@@ -164,11 +172,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(5), 0, dp(2))
         }
         rateCard.addView(rateStatus)
-        rateCard.addView(actionButton("↻ Actualizar tasa", cyan) { fetchBcvRate() }.apply {
-            textSize = 14f
-            minHeight = dp(38)
-            setPadding(dp(6), dp(2), dp(6), dp(2))
-        }, fullWidth())
+        rateCard.addView(actionButton("⟳  Actualizar tasa", cyan) { fetchBcvRate() }, fullWidth())
         topCards.addView(rateCard, fullWidth())
         topCards.addView(space(8))
 
@@ -427,12 +431,33 @@ class MainActivity : Activity() {
                 launchBdv()
             }
         }
-        automationStatus = text("●  Bot: listo", 14f, green, true).apply {
-            setSingleLine(true)
+        // Barra de estado: punto de color (solo lectura) + texto + botón real
+        // Pausar / Reanudar / Activar según el estado verdadero del bot.
+        automationStatus = text("Bot en pausa", 13f, Color.WHITE, true).apply {
+            maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            background = rounded(intArrayOf(surface, surface), 12, line)
+            setPadding(dp(10), 0, dp(8), 0)
         }
+        val statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(8), dp(8))
+            background = rounded(intArrayOf(navy, navy), 14, line)
+        }
+        val dot = View(this).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.GRAY) }
+        }
+        statusDot = dot
+        statusRow.addView(dot, LinearLayout.LayoutParams(dp(12), dp(12)))
+        statusRow.addView(automationStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val action = actionButton("Reanudar", cyan) { onStatusAction() }.apply {
+            textSize = 13f
+            minHeight = dp(36); minimumHeight = dp(36)
+            minWidth = dp(96); minimumWidth = dp(96)
+            setPadding(dp(12), 0, dp(12), 0)
+        }
+        statusAction = action
+        statusRow.addView(action, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)))
 
         content.addView(space(10))
         val logCard = card()
@@ -471,21 +496,24 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(8), dp(14), dp(10))
             fitsSystemWindows = true
-            background = rounded(intArrayOf(surface, surface), 0, line)
+            background = rounded(intArrayOf(surface, surface), 0)
         }
-        bottomBar.addView(automationStatus, fullWidth())
+        bottomBar.addView(statusRow, fullWidth())
+        bottomBar.addView(space(8))
         startButton.apply {
-            textSize = 18f
-            letterSpacing = 0.04f
-            minHeight = dp(52)
-            elevation = dp(5).toFloat()
-            background = rounded(intArrayOf(primary, primary), 14)
+            textSize = 17f
+            letterSpacing = 0.05f
+            minHeight = dp(56)
+            elevation = dp(6).toFloat()
+            setTextColor(Color.WHITE)
+            background = ripple(rounded(intArrayOf(primary, primaryDark), 16, Color.rgb(110, 231, 183)))
         }
-        bottomBar.addView(startButton, fullWidth())
+        bottomBar.addView(startButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
         startButtonView = startButton
         page.addView(bottomBar, fullWidth())
         setContentView(page)
         applyBankMode()
+        updateStatusBar()
         readDetectedLimit()
         fetchBcvRate()
     }
@@ -506,6 +534,11 @@ class MainActivity : Activity() {
             text = label
             isAllCaps = false
             textSize = 14f
+            val logo = if (mode == "mercantil") BankLogos.mercantil(dp(26)) else BankLogos.bdv(dp(26))
+            setCompoundDrawablesRelative(logo, null, null, null)
+            compoundDrawablePadding = dp(8)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(6), dp(10), dp(6))
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             stateListAnimator = null
             minHeight = dp(44)
@@ -535,11 +568,15 @@ class MainActivity : Activity() {
         mercSectionView?.visibility = if (merc) View.VISIBLE else View.GONE
         startButtonView?.text = if (merc) "▶  INICIAR MERCANTIL" else "▶  INICIAR ASISTENTE BDV"
         bankButtons?.let { (bdv, m) ->
-            fun style(b: Button, on: Boolean) {
+            fun style(b: Button, on: Boolean, brand: Int) {
                 b.setTextColor(if (on) Color.WHITE else muted)
-                b.background = rounded(if (on) intArrayOf(primary, primary) else intArrayOf(surface, surface), 12)
+                b.alpha = if (on) 1f else 0.75f
+                b.background = ripple(
+                    if (on) rounded(intArrayOf(brand, blend(brand, Color.BLACK, 0.35f)), 12, blend(brand, Color.WHITE, 0.35f))
+                    else rounded(intArrayOf(surface, surface), 12)
+                )
             }
-            style(bdv, !merc); style(m, merc)
+            style(bdv, !merc, bdvRed); style(m, merc, mercBlue)
         }
     }
 
@@ -720,13 +757,50 @@ class MainActivity : Activity() {
     private fun shortBotStatus(last: String?): String {
         val p = getSharedPreferences("bdv_state", MODE_PRIVATE)
         val head = when {
-            !BdvAccessibilityService.isRunning -> "🔴 Bot apagado"
-            p.getBoolean("automation_active", false) -> "🟢 Bot activo"
-            else -> "⚪ Bot en pausa"
+            !BdvAccessibilityService.isRunning -> "Bot apagado"
+            p.getBoolean("automation_active", false) -> "Bot activo"
+            else -> "Bot en pausa"
         }
         val tail = last?.replace(Regex("""\s+"""), " ")?.trim().orEmpty()
-            .let { if (it.length > 42) it.take(41) + "…" else it }
+            .let { if (it.length > 80) it.take(79) + "…" else it }
         return if (tail.isBlank()) head else "$head · $tail"
+    }
+
+    /** Pinta el punto, el texto y el botón de la barra inferior según el estado real. */
+    private fun updateStatusBar() {
+        if (!::automationStatus.isInitialized) return
+        val p = prefs()
+        val running = BdvAccessibilityService.isRunning
+        val active = running && p.getBoolean("automation_active", false)
+        automationStatus.text = shortBotStatus(p.getString("last_service_status", null))
+        val color = when { !running -> coral; active -> primary; else -> Color.rgb(250, 204, 21) }
+        (statusDot?.background as? GradientDrawable)?.setColor(color)
+        statusAction?.let { b ->
+            val (label, tint) = when {
+                !running -> "Activar" to coral
+                active -> "⏸  Pausar" to Color.rgb(250, 204, 21)
+                else -> "▶  Reanudar" to primary
+            }
+            if (b.text.toString() != label) {
+                b.text = label
+                b.setTextColor(blend(tint, Color.WHITE, 0.25f))
+                b.background = ripple(rounded(intArrayOf(blend(tint, surface, 0.82f), blend(tint, surface, 0.82f)), 12, tint))
+            }
+        }
+    }
+
+    private fun onStatusAction() {
+        val p = prefs()
+        when {
+            !BdvAccessibilityService.isRunning -> showBotInactiveDialog()
+            p.getBoolean("automation_active", false) -> {
+                p.edit().putBoolean("automation_active", false)
+                    .putString("last_service_status", "Bot pausado desde la app.").apply()
+                android.widget.Toast.makeText(this, "Bot pausado.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            else -> startButtonView?.performClick()
+        }
+        updateStatusBar()
     }
 
     /** Aviso "El bot no está activo" con el tema oscuro de la app (sin fondo blanco). */
@@ -755,10 +829,10 @@ class MainActivity : Activity() {
             background = rounded(intArrayOf(color, color), 12)
             setOnClickListener { onClick() }
         }
-        row.addView(btn("Cancelar", Color.rgb(184, 115, 20)) { dialog.dismiss() },
+        row.addView(btn("Cancelar", Color.rgb(71, 85, 105)) { dialog.dismiss() },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(space(8).apply { layoutParams = LinearLayout.LayoutParams(dp(8), 1) })
-        row.addView(btn("Abrir Accesibilidad", Color.rgb(14, 99, 201)) {
+        row.addView(btn("Abrir Accesibilidad", primaryDark) {
             dialog.dismiss()
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f))
@@ -794,18 +868,32 @@ class MainActivity : Activity() {
         setLineSpacing(dp(2).toFloat(), 1f)
     }
 
+    /** Botón tonal: fondo tenue del color, borde del color y texto claro; con onda al tocar. */
     private fun actionButton(label: String, color: Int, action: () -> Unit) = Button(this).apply {
         text = label
         isAllCaps = false
         textSize = 14f
+        letterSpacing = 0.02f
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        setTextColor(Color.WHITE)
-        background = rounded(intArrayOf(color, color), 12)
+        setTextColor(blend(color, Color.WHITE, 0.3f))
+        val fill = blend(color, surface, 0.84f)
+        background = ripple(rounded(intArrayOf(fill, fill), 12, color))
         stateListAnimator = null
-        minHeight = dp(46)
-        setPadding(dp(10), dp(4), dp(10), dp(4))
+        minHeight = dp(44); minimumHeight = dp(44)
+        setPadding(dp(12), dp(4), dp(12), dp(4))
         setOnClickListener { action() }
     }
+
+    private fun ripple(content: android.graphics.drawable.Drawable) = android.graphics.drawable.RippleDrawable(
+        android.content.res.ColorStateList.valueOf(Color.argb(70, 255, 255, 255)), content, null
+    )
+
+    /** Mezcla a con b: f=0 → a, f=1 → b. */
+    private fun blend(a: Int, b: Int, f: Float): Int = Color.rgb(
+        (Color.red(a) + (Color.red(b) - Color.red(a)) * f).toInt(),
+        (Color.green(a) + (Color.green(b) - Color.green(a)) * f).toInt(),
+        (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * f).toInt()
+    )
 
     private fun rounded(colors: IntArray, radius: Int, stroke: Int? = null) = GradientDrawable(
         GradientDrawable.Orientation.TL_BR, colors
@@ -829,10 +917,7 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         val lines = BotLog.lines(prefs)
         view.text = if (lines.isEmpty()) "Sin acciones registradas." else lines.takeLast(40).reversed().joinToString("\n")
-        if (::automationStatus.isInitialized) {
-            val status = prefs.getString("last_service_status", null)
-            automationStatus.text = shortBotStatus(status)
-        }
+        updateStatusBar()
     }
 
     override fun onPause() {
@@ -850,11 +935,7 @@ class MainActivity : Activity() {
             readDetectedLimit()
             if (::balancesStatus.isInitialized) refreshBalanceSummary()
             if (::result.isInitialized && ::amount.isInitialized && ::bcvRate.isInitialized) calculateTotal()
-            if (::automationStatus.isInitialized) {
-                val status = getSharedPreferences("bdv_state", MODE_PRIVATE)
-                    .getString("last_service_status", null)
-                automationStatus.text = shortBotStatus(status)
-            }
+            updateStatusBar()
             val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
             if (prefs.getBoolean("start_pending_accessibility", false) &&
                 isObserverEnabled() && BdvAccessibilityService.isRunning) {

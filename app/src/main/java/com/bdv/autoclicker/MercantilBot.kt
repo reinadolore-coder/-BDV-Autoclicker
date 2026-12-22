@@ -111,6 +111,8 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
     private val p2Chosen = mutableSetOf<String>()
     private val p2Opens = mutableMapOf<String, Int>()
     private var p2DiagAt = 0L
+    private var errorSeenAt = 0L
+    private var p1DiagAt = 0L
 
     private fun prefs() = svc.getSharedPreferences("bdv_state", Context.MODE_PRIVATE)
 
@@ -123,7 +125,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
     fun reset() {
         lastActionAt = 0L; lastActionKey = ""; lastStatus = ""
         pendingField = null; amountAttempt = 0; amountSetAt = 0L; p2Chosen.clear(); p2Opens.clear()
-        cycles = 0; screen = ""; declTapAt = 0L
+        cycles = 0; screen = ""; declTapAt = 0L; errorSeenAt = 0L
     }
 
     private val loop = object : Runnable {
@@ -270,7 +272,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         val indicador = Regex("""(?:^|[^0-9])([1-4]) ?de ?4(?:[^0-9]|$)""").find(joined)?.groupValues?.get(1)?.toIntOrNull()
         val newScreen = when {
             has("compra fue exitosa") || (has("listo") && has("exitosa")) -> "exito"
-            has("algo ha salido mal") && nodes.any { it.plain == "regresar" && onScreen(it.rect) } -> "error"
+            errorVisible(nodes, indicador) -> "error"
             has("sesion ha expirado") || has("sesion expirada") || has("su sesion ha finalizado") || has("tu sesion ha finalizado") -> "sesion"
             has("saldo insuficiente") || has("fondos insuficientes") -> "saldo"
             indicador == 4 || stepIs(nodes, 4, "declaracion jurada") || has("acepto la declaracion jurada") -> "paso4"
@@ -324,6 +326,24 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
                 navegar(p, nodes, web)
             }
         }
+    }
+
+    /** "Algo ha salido mal" de verdad: el aviso y Regresar se ven en pantalla. Si a la vez
+     *  se ve un formulario de los pasos (el paso tiene su propio botón Regresar), solo se
+     *  toma como error cuando sigue igual más de 2,5 s; así no se sale del paso por un
+     *  texto que Chrome deja en la página. */
+    private fun errorVisible(nodes: List<N>, indicador: Int?): Boolean {
+        val aviso = nodes.any { it.plain.contains("algo ha salido mal") && onScreen(it.rect) }
+        val regresar = nodes.any { it.plain == "regresar" && onScreen(it.rect) }
+        if (!aviso || !regresar) { errorSeenAt = 0L; return false }
+        val formulario = indicador != null || nodes.any {
+            onScreen(it.rect) && (it.plain == "datos de la compra" || it.plain.startsWith("monto a comprar") ||
+                it.plain == "desde mi cuenta" || it.plain == "tipo de moneda")
+        }
+        if (!formulario) return true
+        val now = System.currentTimeMillis()
+        if (errorSeenAt == 0L) errorSeenAt = now
+        return now - errorSeenAt > 2500L
     }
 
     /** Paso actual por el indicador "N de 4" o por el título exacto (no por "Siguiente paso: …"). */
@@ -388,6 +408,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
                 ?: nodes.firstOrNull { it.plain.contains("dolares") && it.plain.length < 20 }
             if (dol == null) {
                 status(p, "Mercantil paso 1: no encuentro el botón Dólares todavía.")
+                p1Diag(p, nodes)
                 return
             }
             if (canAct("p1:dolares", 800L)) {
@@ -406,6 +427,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             else eds.minByOrNull { val r = Rect(); it.getBoundsInScreen(r); kotlin.math.abs(r.top - label.rect.bottom) }
         } ?: run {
             status(p, "Mercantil paso 1: no encuentro la casilla Monto a comprar.")
+            p1Diag(p, nodes)
             return
         }
         val current = parseEs(field.text?.toString().orEmpty())
@@ -415,14 +437,29 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             if (now - amountSetAt < 450L) return
             val variants = listOf(formatEs(target), formatEs(target).replace(".", ""), target.toLong().toString().takeIf { target % 1.0 == 0.0 } ?: formatEs(target))
             val text = variants[amountAttempt % variants.size]
+            if (amountAttempt == 0 || amountAttempt % 4 == 3) click(field)
             field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            val args = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            val usePaste = amountAttempt >= 3 && amountAttempt % 2 == 1
+            if (usePaste) {
+                // Plan B: si la web no acepta el texto puesto directamente,
+                // se borra la casilla y se pega el monto desde el portapapeles.
+                try {
+                    val cm = svc.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("monto", text))
+                    field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+                    })
+                    field.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                } catch (_: Exception) { }
+            } else {
+                val args = Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                }
+                field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
             }
-            field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
             amountAttempt++
             amountSetAt = now
-            status(p, "Mercantil paso 1: escribiendo monto $text USD.")
+            status(p, "Mercantil paso 1: escribiendo monto $text USD${if (usePaste) " (pegando)" else ""} · intento $amountAttempt; la casilla tenía «${field.text ?: ""}».")
             return
         }
         // 3. Hora de disparo
@@ -437,6 +474,15 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             if (button(nodes, "Continuar") == null)
                 status(p, "Mercantil paso 1: monto ${formatEs(target)} escrito, pero Continuar sigue gris.")
         }
+    }
+
+    private fun p1Diag(p: SharedPreferences, nodes: List<N>) {
+        val now = System.currentTimeMillis()
+        if (now - screenSince < 3000L || now - p1DiagAt < 15000L) return
+        p1DiagAt = now
+        val muestra = nodes.filter { onScreen(it.rect) }.map { it.text.replace(Regex("\\s+"), " ").take(30) }
+            .distinct().take(14).joinToString(" · ")
+        BotLog.add(p, "Mercantil paso 1, veo: $muestra")
     }
 
     private fun paso2(p: SharedPreferences, nodes: List<N>) {
