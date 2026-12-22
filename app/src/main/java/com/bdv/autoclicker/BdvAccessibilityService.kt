@@ -118,6 +118,8 @@ class BdvAccessibilityService : AccessibilityService() {
         }
         if (key == BotLog.KEY) mainHandler.post { refreshLogOverlay() }
     }
+    /** Módulo Mercantil (web). Solo actúa cuando bank_mode = "mercantil". */
+    private val mercantil by lazy { MercantilBot(this, mainHandler) }
     private val textRecognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 
     override fun onServiceConnected() {
@@ -145,6 +147,12 @@ class BdvAccessibilityService : AccessibilityService() {
                 val fg = foregroundAppPackage()
                 if (fg == packageName) {
                     removeFloatingStartButton()
+                } else if (MercantilBot.isMercantilMode(prefs)) {
+                    if (fg != null && MercantilBot.isBrowser(fg)) {
+                        showFloatingStartButton()
+                        updateFloatingButton()
+                        if (prefs.getBoolean("automation_active", false)) mercantil.start()
+                    }
                 } else if (fg != null && isBdvPackage(fg, prefs)) {
                     showFloatingStartButton()
                     updateFloatingButton()
@@ -196,6 +204,10 @@ class BdvAccessibilityService : AccessibilityService() {
             elevation = dp(8).toFloat()
             setOnClickListener {
                 val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+                if (MercantilBot.isMercantilMode(prefs)) {
+                    toggleMercantil(prefs)
+                    return@setOnClickListener
+                }
                 val activate = !prefs.getBoolean("automation_active", false)
                 if (activate) { resetNavigationCycle(); heartbeatCycles = 0; lastScreenName = "" }
                 prefs.edit()
@@ -316,6 +328,21 @@ class BdvAccessibilityService : AccessibilityService() {
             floatingStartButton = null
             overlayWindowManager = null
         }
+    }
+
+    private fun toggleMercantil(prefs: android.content.SharedPreferences) {
+        val activate = !prefs.getBoolean("automation_active", false)
+        mercantil.reset()
+        prefs.edit()
+            .putBoolean("automation_active", activate)
+            .putString(
+                "last_service_status",
+                if (activate) "Mercantil: START pulsado. Leyendo la página."
+                else "Mercantil: bot pausado desde el botón flotante."
+            ).apply()
+        updateFloatingButton()
+        if (activate) mercantil.start()
+        Toast.makeText(this, if (activate) "START Mercantil activado." else "Bot pausado.", Toast.LENGTH_SHORT).show()
     }
 
     private fun updateFloatingButton() {
@@ -475,6 +502,8 @@ class BdvAccessibilityService : AccessibilityService() {
             }
             return
         }
+        // Modo Mercantil: el flujo de BDV no procesa eventos (lo hace MercantilBot).
+        if (MercantilBot.isMercantilMode(getSharedPreferences("bdv_state", MODE_PRIVATE))) return
 
         // The launcher stores the exact package it opened. Prefer that identity
         // over guessing from a package-name substring (BDV may use a wrapper).
@@ -1220,7 +1249,7 @@ class BdvAccessibilityService : AccessibilityService() {
                 // El límite se consulta en este segundo formulario. No regresar
                 // al formulario inicial ni sustituir el monto elegido por la persona.
                 // Solo el aviso explícito "Mecanismo cerrado" reinicia la navegación.
-                val requestedAmount = flowPrefs.getString("target_usd", null)?.toDoubleOrNull()
+                val requestedAmount = flowPrefs.getString("target_usd", null)?.let { parseBdvNumber(it) }
                 val status = if (requestedAmount != null && requestedAmount > numericLimit + 0.000001) {
                     "BDV muestra un máximo de $raw USD y el monto configurado es $requestedAmount USD. No se cambia el monto ni se regresa al formulario; revisa el límite y decide cómo continuar."
                 } else {
@@ -1238,7 +1267,7 @@ class BdvAccessibilityService : AccessibilityService() {
         // Colocar el monto exacto elegido por la persona, validado contra saldo y límite BDV.
         val retryPending = flowPrefs.getBoolean("limit_retry_pending", false)
         val probeSubmitted = flowPrefs.getBoolean("probe_submitted", false)
-        val configuredTarget = flowPrefs.getString("target_usd", null)?.toDoubleOrNull()
+        val configuredTarget = flowPrefs.getString("target_usd", null)?.let { parseBdvNumber(it) }
         val newMechanismCycle = flowPrefs.getBoolean("new_limit_required", false)
         val probeAmount = chooseProbeAmount(prefs, configuredTarget, newMechanismCycle)
         val targetForThisForm = when {
@@ -1575,8 +1604,9 @@ class BdvAccessibilityService : AccessibilityService() {
      */
     private fun startHeartbeat() {
         if (heartbeatActive) return
-        heartbeatActive = true
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        if (MercantilBot.isMercantilMode(prefs)) return
+        heartbeatActive = true
         fun tick() {
             if (!prefs.getBoolean("automation_active", false)) {
                 heartbeatActive = false
@@ -1828,7 +1858,11 @@ class BdvAccessibilityService : AccessibilityService() {
                 options = ls.map { it.text }.filter { accountNumber.containsMatchIn(it) }
                     .filter { kind == "VES" || it != exclude }.distinct()
             }
-            val pick = options.singleOrNull()
+            // Cuentas de la usuaria: corriente ••0097 (Bs) y dólares ••1605.
+            val wantedSuffix = if (kind == "VES") prefs.getString("bdv_ves_suffix", "0097").orEmpty()
+                else prefs.getString("bdv_usd_suffix", "1605").orEmpty()
+            val preferred = options.filter { wantedSuffix.isNotBlank() && it.replace(" ", "").endsWith(wantedSuffix) }
+            val pick = preferred.singleOrNull() ?: options.singleOrNull()
             if (pick != null) {
                 val hit = ls.lastOrNull { it.text == pick }
                 if (hit != null && tapRect(hit.rect)) {
@@ -1894,7 +1928,7 @@ class BdvAccessibilityService : AccessibilityService() {
             return
         }
         bothAccountsSeenAt = 0L
-        val configured = prefs.getString("target_usd", null)?.toDoubleOrNull()?.takeIf { it > 0 }
+        val configured = prefs.getString("target_usd", null)?.let { parseBdvNumber(it) }?.takeIf { it > 0 }
         if (configured == null) {
             status("Coloca el monto en USD en la pantalla principal de la app.")
             lastFormActionAt = now
@@ -2763,7 +2797,7 @@ class BdvAccessibilityService : AccessibilityService() {
                                             val state = getSharedPreferences("bdv_state", MODE_PRIVATE)
                                             state.edit().putString("limit_text", raw)
                                                 .putString("limit_usd", maximum.toString()).apply()
-                                            val requested = state.getString("target_usd", null)?.toDoubleOrNull()
+                                            val requested = state.getString("target_usd", null)?.let { parseBdvNumber(it) }
                                             val status = if (requested != null && requested > maximum + 0.000001) {
                                                 "BDV muestra un máximo de $raw USD y configuraste $requested USD. No se cambia el monto ni se regresa; revisa el límite."
                                             } else {
