@@ -113,6 +113,23 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
     private var p2DiagAt = 0L
     private var errorSeenAt = 0L
     private var p1DiagAt = 0L
+    /** Último paso del formulario visto (1..4); 0 = fuera del formulario. */
+    private var lastFormStep = 0
+    /** Avance (Continuar/Aceptar): paso desde el que se tocó, cuándo y cuántas veces. */
+    private var advanceFrom = 0
+    private var advanceAt = 0L
+    private var advanceCount = 0
+    /** Mientras no venza, no se abre el menú ☰ (la página está cambiando de paso). */
+    private var navCooldownUntil = 0L
+    /** «Algo ha salido mal»: cuándo apareció esta vez y cuántas veces seguidas. */
+    private var errorFirstAt = 0L
+    private var errorStreak = 0
+    /** Menú lateral abierto sobre el formulario: intentos de cerrarlo. */
+    private var drawerCloseAt = 0L
+    private var drawerCloseTries = 0
+    /** El monto ya se leyó correcto en esta pantalla (no reescribir por lecturas vacías). */
+    private var amountVerified = false
+    private var amountDirtyLogged = false
 
     private fun prefs() = svc.getSharedPreferences("bdv_state", Context.MODE_PRIVATE)
 
@@ -126,6 +143,80 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         lastActionAt = 0L; lastActionKey = ""; lastStatus = ""
         pendingField = null; amountAttempt = 0; amountSetAt = 0L; p2Chosen.clear(); p2Opens.clear()
         cycles = 0; screen = ""; declTapAt = 0L; errorSeenAt = 0L
+        lastFormStep = 0; advanceFrom = 0; advanceAt = 0L; advanceCount = 0
+        navCooldownUntil = 0L; errorFirstAt = 0L; errorStreak = 0
+        drawerCloseAt = 0L; drawerCloseTries = 0; amountVerified = false; amountDirtyLogged = false
+    }
+
+    private fun stepNumber(sc: String): Int = when (sc) {
+        "paso1" -> 1; "paso2" -> 2; "paso3" -> 3; "paso4" -> 4; else -> 0
+    }
+
+    /** Detiene el bot y deja el motivo en el registro. */
+    private fun blockAndPause(p: SharedPreferences, msg: String) {
+        p.edit().putBoolean("automation_active", false).apply()
+        BotLog.add(p, "⛔ $msg")
+        status(p, "⛔ $msg")
+    }
+
+    /** Menú lateral (☰) abierto: se ven opciones que solo existen en el menú. */
+    private fun drawerOpen(nodes: List<N>): Boolean =
+        nodes.any { onScreen(it.rect) && (it.plain == "tpago" || it.plain == "venta de divisas" || it.plain == "envio de fondos") }
+
+    /** Cierra el menú lateral sin tocar el formulario: botón cerrar o toque fuera del menú. */
+    private fun closeDrawer(p: SharedPreferences, nodes: List<N>) {
+        val now = System.currentTimeMillis()
+        if (now - drawerCloseAt < 1200L) return
+        if (drawerCloseTries >= 4) {
+            if (drawerCloseTries == 4) {
+                drawerCloseTries++
+                val vis = nodes.filter { onScreen(it.rect) && (it.plain == "tpago" || it.plain == "venta de divisas" || it.plain == "envio de fondos") }
+                    .joinToString(" · ") { it.text }
+                BotLog.add(p, "Mercantil: no logro cerrar el menú lateral (veo: $vis). Espero a que lo cierres.")
+            }
+            status(p, "Mercantil: el menú lateral sigue abierto; ciérralo con el dedo. No toco el formulario mientras esté abierto.")
+            return
+        }
+        drawerCloseAt = now
+        drawerCloseTries++
+        val cerrar = nodes.firstOrNull {
+            onScreen(it.rect) && (it.plain == "cerrar" || it.plain == "cerrar menu" || it.plain == "close" || it.plain == "x" || it.plain == "×")
+        }
+        if (cerrar != null) click(cerrar.node)
+        else {
+            val dm = svc.resources.displayMetrics
+            tap((dm.widthPixels - dp(14)).toFloat(), (dm.heightPixels / 2).toFloat())
+        }
+        status(p, "Mercantil: menú lateral abierto sobre el formulario → lo cierro antes de seguir (intento $drawerCloseTries).")
+    }
+
+    /**
+     * Continuar / Aceptar con espera real del cambio de paso: tras tocar, no se
+     * vuelve a tocar ni se abre el menú hasta que el indicador «N de 4» cambie
+     * (o pasen 7 s). Máximo 3 toques en el mismo paso; luego se bloquea.
+     * Devuelve true si tocó o si está esperando (no hacer nada más en este ciclo).
+     */
+    private fun pressAdvance(p: SharedPreferences, nodes: List<N>, step: Int, label: String, msg: String): Boolean {
+        val now = System.currentTimeMillis()
+        if (advanceFrom == step && now - advanceAt < 7000L) {
+            val s = (7000L - (now - advanceAt)) / 1000 + 1
+            status(p, "Mercantil paso $step: $label enviado; espero el paso ${step + 1} de 4 ($s s).")
+            return true
+        }
+        if (advanceFrom == step && advanceCount >= 3) {
+            blockAndPause(p, "Mercantil paso $step bloqueado: toqué $label 3 veces y la página no pasó a ${step + 1} de 4.")
+            return true
+        }
+        val b = button(nodes, label) ?: return false
+        if (!canAct("adv:$label:$step", 600L)) return true
+        click(b.node)
+        if (advanceFrom != step) advanceCount = 0
+        advanceFrom = step
+        advanceAt = now
+        advanceCount++
+        navCooldownUntil = now + 9000L
+        status(p, "$msg (toque $advanceCount de 3)")
+        return true
     }
 
     private val loop = object : Runnable {
@@ -284,13 +375,33 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             else -> "otro"
         }
         if (newScreen != screen) {
+            val prevStep = stepNumber(screen)
             screen = newScreen
             screenSince = System.currentTimeMillis()
             pendingField = null
             p2Chosen.clear(); p2Opens.clear()
             amountAttempt = 0
             amountSetAt = 0L
+            amountVerified = false
+            amountDirtyLogged = false
             declTapAt = 0L
+            drawerCloseTries = 0
+            val n = stepNumber(newScreen)
+            if (n > 0) {
+                if (n > prevStep && prevStep > 0) {
+                    BotLog.add(p, "Mercantil: pasó del paso $prevStep al paso $n de 4.")
+                    errorStreak = 0
+                }
+                if (n > advanceFrom) { advanceFrom = 0; advanceCount = 0 }
+                lastFormStep = n
+            }
+            if (newScreen != "error") errorFirstAt = 0L
+        }
+
+        // Guardia del menú lateral: con el menú abierto no se toca el formulario.
+        if (stepNumber(screen) > 0 || screen == "error") {
+            if (drawerOpen(nodes)) { closeDrawer(p, nodes); return }
+            drawerCloseTries = 0
         }
 
         when (screen) {
@@ -299,7 +410,32 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
                 status(p, "✅ Mercantil: ¡compra exitosa! Bot detenido.")
             }
             "error" -> {
-                if (pressButton(p, nodes, "Regresar", "Mercantil: \"Algo ha salido mal\" → Regresar y repetir (intento ${cycles + 1}).", 900L)) cycles++
+                val now = System.currentTimeMillis()
+                if (errorFirstAt == 0L) {
+                    errorFirstAt = now
+                    errorStreak++
+                    val donde = if (lastFormStep > 0) "paso $lastFormStep de 4" +
+                        (if (advanceFrom == lastFormStep) " (después de tocar Continuar/Aceptar)" else "")
+                    else "navegación del menú"
+                    BotLog.add(p, "Mercantil: «Algo ha salido mal» en $donde (vez $errorStreak seguida).")
+                    // Limpiar todo lo que quedó a medias para no arrastrarlo al repetir.
+                    amountAttempt = 0; amountSetAt = 0L; amountVerified = false; amountDirtyLogged = false
+                    pendingField = null; p2Chosen.clear(); p2Opens.clear()
+                    advanceFrom = 0; advanceCount = 0; advanceAt = 0L
+                }
+                if (errorStreak > 5) {
+                    blockAndPause(p, "Mercantil: «Algo ha salido mal» 5 veces seguidas (último paso: ${if (lastFormStep > 0) lastFormStep else "menú"}). Bot detenido.")
+                    return
+                }
+                // Sin reintento inmediato: esperar 3 s con el aviso en pantalla.
+                if (now - errorFirstAt < 3000L) {
+                    status(p, "Mercantil: «Algo ha salido mal» en paso ${if (lastFormStep > 0) lastFormStep else "—"}; espero 3 s antes de Regresar.")
+                    return
+                }
+                if (pressButton(p, nodes, "Regresar", "Mercantil: \"Algo ha salido mal\" → Regresar y repetir (intento ${cycles + 1}).", 2500L)) {
+                    cycles++
+                    navCooldownUntil = now + 2500L
+                }
             }
             "sesion" -> {
                 p.edit().putBoolean("automation_active", false).apply()
@@ -310,7 +446,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
                 status(p, "Mercantil: saldo insuficiente. Bot detenido; revisa el monto.")
             }
             "paso4" -> paso4(p, nodes, all)
-            "paso3" -> pressButton(p, nodes, "Aceptar", "Mercantil paso 3: Verifica tu operación → Aceptar.")
+            "paso3" -> pressAdvance(p, nodes, 3, "Aceptar", "Mercantil paso 3: Verifica tu operación → Aceptar.")
             "paso2" -> paso2(p, nodes)
             "paso1" -> paso1(p, nodes, all)
             else -> {
@@ -357,6 +493,13 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
     }
 
     private fun navegar(p: SharedPreferences, nodes: List<N>, web: AccessibilityNodeInfo) {
+        // Justo después de Continuar/Aceptar o de Regresar la página está cambiando:
+        // no abrir Mercado de divisas hasta que termine (evita el bucle de menús).
+        val now = System.currentTimeMillis()
+        if (now < navCooldownUntil) {
+            status(p, "Mercantil: la página está cambiando; espero sin abrir el menú (${(navCooldownUntil - now) / 1000 + 1} s).")
+            return
+        }
         if (nodes.any { it.plain == "contrasena" || it.plain.startsWith("ingresa tu contrasena") }) {
             status(p, "Mercantil: inicia sesión; el bot sigue esperando.")
             return
@@ -430,11 +573,28 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             p1Diag(p, nodes)
             return
         }
-        val current = parseEs(field.text?.toString().orEmpty())
+        val rawField = field.text?.toString().orEmpty()
+        val current = parseEs(rawField)
         val ok = current != null && kotlin.math.abs(current - target) < 0.005
+        if (ok) amountVerified = true
+        // Chrome a veces devuelve la casilla vacía un instante: si ya estaba bien, no reescribir.
+        if (!ok && amountVerified && current == null) return
         if (!ok) {
             val now = System.currentTimeMillis()
-            if (now - amountSetAt < 450L) return
+            if (now - amountSetAt < 600L) return
+            if (amountAttempt >= 8) {
+                blockAndPause(p, "Mercantil paso 1 bloqueado: escribí ${formatEs(target)} USD 8 veces y la casilla muestra «$rawField». Campo que falla: Monto.")
+                return
+            }
+            if (current != null && !amountDirtyLogged) {
+                amountDirtyLogged = true
+                BotLog.add(p, "Mercantil paso 1: la casilla tenía «$rawField» (no es ${formatEs(target)}); la limpio y escribo el monto configurado.")
+            }
+            amountVerified = false
+            // Siempre vaciar primero: así no queda pegado un resto como «10,01».
+            field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+            })
             val variants = listOf(formatEs(target), formatEs(target).replace(".", ""), target.toLong().toString().takeIf { target % 1.0 == 0.0 } ?: formatEs(target))
             val text = variants[amountAttempt % variants.size]
             if (amountAttempt == 0 || amountAttempt % 4 == 3) click(field)
@@ -470,7 +630,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             status(p, "Mercantil: listo en paso 1 con ${formatEs(target)} USD. Disparo a las ${p.getString(K_HORA, "")} (faltan ${faltan / 60} min ${faltan % 60} s).")
             return
         }
-        if (!pressButton(p, nodes, "Continuar", "Mercantil paso 1: ${formatEs(target)} USD → Continuar.", 600L)) {
+        if (!pressAdvance(p, nodes, 1, "Continuar", "Mercantil paso 1: ${formatEs(target)} USD → Continuar.")) {
             if (button(nodes, "Continuar") == null)
                 status(p, "Mercantil paso 1: monto ${formatEs(target)} escrito, pero Continuar sigue gris.")
         }
@@ -517,12 +677,19 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
 
         fun valueOk(l: String, v: String): Boolean = when (l) {
             "desde mi cuenta" -> v.contains("corriente") || v.contains("ahorro") || v.contains("••••") || v.contains("****")
-            "a mi cuenta" -> v.contains(account) || (!v.contains(other) && (v.contains("usd") || v.contains("extranjera")))
+            "a mi cuenta" -> v.contains(account) && !v.contains(other)
             "origen de los fondos" -> v.contains(plain(origen))
             else -> v.contains(plain(motivo))
         }
+        // «Selecciona la cuenta destino.»: la web dice que A mi cuenta quedó vacía.
+        val destError = nodes.any { onScreen(it.rect) && it.plain.contains("selecciona la cuenta destino") }
+        if (destError) p2Chosen.remove("a mi cuenta")
         fun done(l: String): Boolean {
             val b = band(l)
+            if (l == "a mi cuenta") {
+                // Solo vale si se ve la cuenta configurada y no hay error de cuenta destino.
+                return !destError && b.any { valueOk(l, it.plain) }
+            }
             if (b.any { valueOk(l, it.plain) }) return true
             if (b.any { it.plain.startsWith("selecciona") }) return false
             // Ya lo elegí en esta pantalla, o lo abrí 3 veces: no insistir (evita el bucle).
@@ -555,6 +722,11 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
 
         for (l in labels) {
             if (done(l)) continue
+            if (l == "a mi cuenta" && (p2Opens[l] ?: 0) >= 3 && System.currentTimeMillis() - pendingFieldAt > 2500L) {
+                val visto = band(l).joinToString(" · ") { it.text }.ifBlank { "vacío" }
+                blockAndPause(p, "Mercantil paso 2 bloqueado: A mi cuenta no muestra ••••$account tras 3 intentos (veo «$visto»${if (destError) "; la web dice «Selecciona la cuenta destino»" else ""}).")
+                return
+            }
             val target = valueOf(l) ?: labelNodes[l] ?: continue
             if (canAct("p2:open:$l", 900L)) {
                 val ok = click(target.node)
@@ -569,7 +741,8 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             }
             return
         }
-        if (!pressButton(p, nodes, "Continuar", "Mercantil paso 2: datos completos → Continuar.", 900L)) {
+        if (destError) { status(p, "Mercantil paso 2: la web pide la cuenta destino; no toco Continuar."); return }
+        if (!pressAdvance(p, nodes, 2, "Continuar", "Mercantil paso 2: datos completos (A mi cuenta ••••$account verificada) → Continuar.")) {
             val now = System.currentTimeMillis()
             if (button(nodes, "Continuar") == null && now - p2DiagAt > 5000L) {
                 p2DiagAt = now
@@ -593,6 +766,6 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             status(p, "Mercantil paso 4: marcando \"Acepto la Declaración Jurada\".")
             return
         }
-        pressButton(p, nodes, "Aceptar", "Mercantil paso 4: Declaración Jurada → Aceptar.", 700L)
+        pressAdvance(p, nodes, 4, "Aceptar", "Mercantil paso 4: Declaración Jurada → Aceptar.")
     }
 }
