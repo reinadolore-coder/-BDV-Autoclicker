@@ -51,6 +51,31 @@ class BdvAccessibilityService : AccessibilityService() {
         private const val FORM_STEP = true
     }
     private var heartbeatCycles = 0
+    // ===== Motor BDV (23-dic E): estado del paso, reintentos y bloqueos =====
+    private var formBlockReason = ""
+    private var formBlockSignature = ""
+    private var continueSig = ""
+    private var continueTaps = 0
+    private var lastContinueTapAt = 0L
+    private var errorCooldownUntil = 0L
+    private var errorRepeats = 0
+    private var amountWrites = 0
+    private var amountFormat = -1
+    private var lastAmountWriteAt = 0L
+    private var amountLoggedKey = ""
+    private var greyTries = 0
+    private var originTries = 0
+    private var destTries = 0
+    private var accountListOpenedAt = 0L
+    private var pickedOriginLast4 = ""
+    private var pickedDestLast4 = ""
+    private val choiceTries = mutableMapOf<String, Int>()
+    private val choiceScrolls = mutableMapOf<String, Int>()
+    private val verifiedChoices = mutableSetOf<String>()
+    private var compraAttempts = 0
+    private var leftBdvReset = false
+    private var biometricVisible = false
+    private var lastFormScreen = ""
     // Diagnóstico del latido: por qué no está tocando y desde cuándo.
     private var hbLastTapAt = 0L
     private var hbWaitReason = ""
@@ -117,6 +142,8 @@ class BdvAccessibilityService : AccessibilityService() {
             if (!msg.isNullOrBlank()) BotLog.add(p, msg)
         }
         if (key == BotLog.KEY) mainHandler.post { refreshLogOverlay() }
+        // START / PAUSAR BOT (desde cualquier lugar): reiniciar el estado del paso.
+        if (key == "automation_active" && !MercantilBot.isMercantilMode(p)) mainHandler.post { resetFlowState(p, null) }
     }
     /** Módulo Mercantil (web). Solo actúa cuando bank_mode = "mercantil". */
     private val mercantil by lazy { MercantilBot(this, mainHandler) }
@@ -145,6 +172,27 @@ class BdvAccessibilityService : AccessibilityService() {
             try {
                 val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
                 val fg = foregroundAppPackage()
+                val bdvActive = prefs.getBoolean("automation_active", false) && !MercantilBot.isMercantilMode(prefs)
+                val power = getSystemService(POWER_SERVICE) as PowerManager
+                val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+                if (bdvActive && (!power.isInteractive || keyguard.isKeyguardLocked)) {
+                    if (!leftBdvReset) {
+                        leftBdvReset = true
+                        resetFlowState(prefs, "Pantalla bloqueada/apagada: ciclo reiniciado. Seguirá al volver a BDV.")
+                    }
+                } else if (bdvActive && fg != null && !isBdvPackage(fg, prefs) &&
+                    !fg.contains("systemui", true) && lastBdvPackage.isNotBlank()) {
+                    // Salir a com.miui.home / launcher, a esta app o a otra app: reiniciar el ciclo.
+                    if (!leftBdvReset) {
+                        leftBdvReset = true
+                        resetFlowState(
+                            prefs,
+                            if (fg == packageName) null
+                            else if (isLauncherPackage(fg)) "Saliste a la pantalla de inicio ($fg): ciclo reiniciado. Seguirá al volver a BDV."
+                            else "Cambiaste de ventana ($fg): ciclo reiniciado. Seguirá al volver a BDV."
+                        )
+                    }
+                }
                 if (fg == packageName) {
                     removeFloatingStartButton()
                 } else if (MercantilBot.isMercantilMode(prefs)) {
@@ -209,13 +257,14 @@ class BdvAccessibilityService : AccessibilityService() {
                     return@setOnClickListener
                 }
                 val activate = !prefs.getBoolean("automation_active", false)
-                if (activate) { resetNavigationCycle(); heartbeatCycles = 0; lastScreenName = "" }
+                resetFlowState(prefs, null)
+                if (activate) { heartbeatCycles = 0; leftBdvReset = false }
                 prefs.edit()
                     .putBoolean("final_continue_sent", false)
                     .putBoolean("automation_active", activate)
                     .putString(
                         "last_service_status",
-                        if (activate) "START pulsado. Comprobando la pantalla actual de Banco de Venezuela."
+                        if (activate) "START pulsado (versión 23-dic E, motor BDV verificado). Comprobando la pantalla actual de Banco de Venezuela."
                         else "Automatización pausada desde el botón flotante."
                     ).apply()
                 updateFloatingButton()
@@ -649,6 +698,9 @@ class BdvAccessibilityService : AccessibilityService() {
         }
 
         collect(root)
+        // Evento vacío de accesibilidad (BDV redibujando): no cambiar la sesión
+        // ni los saldos por él.
+        if (labels.isEmpty()) return
         val joined = labels.joinToString(" ").lowercase()
 
         // Cierre de sesión / pantalla de login de BDV: borrar los saldos guardados
@@ -813,7 +865,19 @@ class BdvAccessibilityService : AccessibilityService() {
         if (!joined.contains("mecanismo cerrado") && !restartPending) {
             // Guardar el último saldo leído y NO borrarlo al cambiar de pantalla
             // (antes se borraba al abrir Divisas y la app mostraba "sin saldo").
-            val edit = prefs.edit().putBoolean("bdv_logged_in", true)
+            // Sesión activa solo con evidencia real de BDV con sesión iniciada
+            // (saldos, Divisas o el formulario), nunca por un evento cualquiera.
+            val sessionEvidence = bdvHasBalanceHeading || purchaseFormVisible ||
+                labels.any { it.trim().equals("Divisas", true) }
+            val edit = prefs.edit()
+            if (sessionEvidence) {
+                if (!prefs.getBoolean("bdv_logged_in", false)) {
+                    // Sesión nueva: descartar saldos de una sesión anterior.
+                    edit.remove("visible_balance_ves").remove("visible_balance_usd")
+                        .remove("visible_balance_updated_at")
+                }
+                edit.putBoolean("bdv_logged_in", true)
+            }
             if (currentAccountScreen && (vesBalance != null || usdBalance != null)) {
                 if (vesBalance != null) edit.putString("visible_balance_ves", vesBalance)
                 if (usdBalance != null) edit.putString("visible_balance_usd", usdBalance)
@@ -1269,7 +1333,9 @@ class BdvAccessibilityService : AccessibilityService() {
         val probeSubmitted = flowPrefs.getBoolean("probe_submitted", false)
         val configuredTarget = flowPrefs.getString("target_usd", null)?.let { parseBdvNumber(it) }
         val newMechanismCycle = flowPrefs.getBoolean("new_limit_required", false)
-        val probeAmount = chooseProbeAmount(prefs, configuredTarget, newMechanismCycle)
+        // Ruta antigua: solo se calcula si FORM_STEP está apagado (evita el aviso
+        // "No puedo verificar el saldo…" repetido en el registro).
+        val probeAmount = if (!FORM_STEP) chooseProbeAmount(prefs, configuredTarget, newMechanismCycle) else null
         val targetForThisForm = when {
             // Only the exact amount entered by the user is eligible. The helper
             // verifies fresh balance and current BDV limit without fee assumptions.
@@ -1661,83 +1727,118 @@ class BdvAccessibilityService : AccessibilityService() {
     )
 
     /**
-     * Llena el formulario de Compra de divisas completo, paso a paso, desde el
-     * latido continuo (cada 0,5 s). Nunca se detiene por errores de BDV:
-     *  1. "Mecanismo cerrado": reinicia el ciclo (Divisas → Compra) para la
-     *     siguiente apertura.
-     *  2. Error interno / inesperado: cierra el aviso y vuelve a tocar Continuar.
-     *  3. Pantalla de cuentas: elige la cuenta en bolívares (a debitar) y la de
-     *     dólares (destino), coloca el monto y toca Continuar.
-     *  4. Pantalla de destino/actividad: si el máximo de BDV es menor que el
-     *     monto enviado, toca Limpiar y repite con el máximo; si no, elige el
-     *     destino y la actividad guardados en la app y toca Continuar.
+     * Llena el formulario de Compra de divisas paso a paso desde el latido
+     * (cada 0,5 s). Cada paso se VERIFICA leyendo lo que BDV muestra antes de
+     * avanzar, y cada acción tiene un límite de reintentos:
+     *  - Cuentas: cualquier cuenta. Bolívares (a debitar) suele venir puesta;
+     *    la de dólares (destino) se elige y se comprueba que el campo muestre
+     *    esa cuenta. Si en la app se escribieron los últimos 4 dígitos, se
+     *    exige esa cuenta; si no, se usa la única/primera cuenta en dólares.
+     *  - Monto: el configurado en la app, sin alternar formatos a ciegas.
+     *  - Destino de los fondos y Actividad económica: se abre la lista, se
+     *    elige la opción exacta (con desplazamiento) y se valida en el campo.
+     *  - Continuar: máximo 3 toques por pantalla; si BDV no cambia, el paso
+     *    queda bloqueado y el registro dice qué campo falló.
      */
     private fun formStep(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences) {
         val now = System.currentTimeMillis()
-        if (now - lastFormActionAt < 900L) return
-        data class L(val text: String, val plain: String, val rect: android.graphics.Rect)
+        if (now - lastFormActionAt < 450L) return
+        data class L(
+            val text: String, val plain: String, val rect: android.graphics.Rect,
+            val node: AccessibilityNodeInfo, val win: Int, val value: String
+        )
         val ls = mutableListOf<L>()
-        fun walk(n: AccessibilityNodeInfo?) {
-            if (n == null || ls.size > 400) return
-            if (!n.isEditable && n.isVisibleToUser) {
+        fun walk(n: AccessibilityNodeInfo?, win: Int) {
+            if (n == null || ls.size > 600) return
+            if (n.isVisibleToUser) {
                 val r = android.graphics.Rect()
                 n.getBoundsInScreen(r)
-                listOf(n.text?.toString(), n.contentDescription?.toString()).forEach { t ->
-                    if (!t.isNullOrBlank()) ls.add(L(t.trim(), plainText(t), r))
+                if (!n.isEditable) {
+                    listOf(n.text?.toString(), n.contentDescription?.toString()).forEach { t ->
+                        val s = t?.trim().orEmpty()
+                        if (s.isNotBlank()) ls.add(L(s, plainText(s), r, n, win, ""))
+                    }
+                }
+                val h = n.hintText?.toString()?.trim().orEmpty()
+                if (h.isNotBlank()) {
+                    val v = if (n.isEditable && !n.isPassword && !n.isShowingHintText) n.text?.toString()?.trim().orEmpty() else ""
+                    ls.add(L(h, plainText(h), r, n, win, if (plainText(v) == plainText(h)) "" else v))
                 }
             }
-            if (n.isVisibleToUser) {
-                val h = n.hintText?.toString()
-                if (!h.isNullOrBlank()) {
-                    val r = android.graphics.Rect(); n.getBoundsInScreen(r)
-                    ls.add(L(h.trim(), plainText(h), r))
-                }
-            }
-            for (i in 0 until n.childCount) walk(n.getChild(i))
+            for (i in 0 until n.childCount) walk(n.getChild(i), win)
         }
-        walk(root)
+        for (r in bdvRoots(root)) walk(r, r.windowId)
+        if (ls.isEmpty()) return
         val joined = ls.joinToString(" ") { it.plain }
-        fun status(msg: String) {
-            prefs.edit().putString("last_service_status", msg).apply()
-            BotLog.add(prefs, msg)
-        }
-        fun tapRect(r: android.graphics.Rect, below: Boolean = false): Boolean {
-            if (r.isEmpty) return false
-            val y = if (below) r.bottom + r.height().toFloat() else r.exactCenterY()
-            return sendTap(r.exactCenterX(), y)
-        }
-        fun tapLabel(vararg names: String): Boolean {
-            val wanted = names.map { plainText(it) }
-            val hits = ls.filter { it.plain in wanted && !it.rect.isEmpty }.distinctBy { it.rect.flattenToString() }
-            val hit = hits.lastOrNull() ?: return false
-            return tapRect(hit.rect)
-        }
-        fun openSelector(sel: L): Boolean =
-            clickUniqueExactLabel(root, sel.text) || tapRect(sel.rect, below = true)
+        val sig = ls.map { it.plain }
+            .filter { it.length > 1 && !it.matches(Regex("""[0-9:., ]+""")) }
+            .distinct().sorted().joinToString("|")
+        val acctRx = Regex("""\d{4}[\d*•xX ]{4,}\d{3,4}""")
+        fun last4(s: String): String =
+            acctRx.find(s)?.value?.filter { it.isDigit() }?.takeLast(4).orEmpty()
+        fun maskOf(s: String): String = acctRx.find(s)?.value?.replace(" ", "") ?: s
 
-        // 1. Mecanismo cerrado: única condición que reinicia el ciclo.
+        fun block(reason: String) {
+            if (formBlockReason != reason) {
+                formBlockReason = reason
+                formBlockSignature = sig
+                BotLog.add(prefs, "⛔ Paso bloqueado: $reason")
+                prefs.edit().putString("last_service_status", "Paso bloqueado: $reason").apply()
+            }
+            lastFormActionAt = now
+        }
+
+        // Paso bloqueado: no martillar. Se libera si la pantalla cambia,
+        // o con START / PAUSAR BOT.
+        if (formBlockReason.isNotEmpty()) {
+            if (sig == formBlockSignature) { hbWait(prefs, "paso bloqueado: $formBlockReason"); return }
+            BotLog.add(prefs, "La pantalla cambió; desbloqueo el paso y continúo.")
+            formBlockReason = ""
+            formBlockSignature = ""
+            continueTaps = 0
+            greyTries = 0
+        }
+
+        fun ack(): L? = ls.filter {
+            it.plain in listOf("aceptar", "ok", "entendido", "cerrar") && !it.rect.isEmpty
+        }.lastOrNull()
+
+        // 1. Mecanismo cerrado: única condición que reinicia el ciclo completo.
         if (joined.contains("mecanismo cerrado")) {
             if (!restartPending) {
                 restartPending = true
                 flowResetForNewLimit(prefs)
-                completedFormChoices.clear()
+                resetFormState()
                 Toast.makeText(this, "Mecanismo cerrado. Reiniciando ciclo para la siguiente apertura.", Toast.LENGTH_LONG).show()
             }
-            tapLabel("Aceptar", "OK", "Entendido", "Cerrar")
-            status("Mecanismo cerrado: reiniciando Divisas → Compra.")
+            ack()?.let { smartClick(it.node, it.rect, 2) }
+            logStatus(prefs, "Mecanismo cerrado: reiniciando Divisas → Compra.")
             lastFormActionAt = now
             return
         }
         restartPending = false
 
-        // 2. Error interno / inesperado: cerrar el aviso y seguir.
-        val errorShown = listOf("error inesperado", "error interno", "ocurrio un error", "intente nuevamente", "intenta nuevamente")
+        // 2. "Ocurrió un error inesperado": cerrar el aviso UNA vez, esperar
+        //    2,5 s sin tocar Continuar/Monto y, si se repite 3 veces, bloquear.
+        val errorShown = listOf("error inesperado", "error interno", "ocurrio un error")
             .any { joined.contains(it) }
-        if (errorShown && tapLabel("Aceptar", "OK", "Entendido", "Cerrar")) {
-            status("BDV mostró un error; aviso cerrado. Sigo tocando Continuar.")
+        if (errorShown) {
+            if (now < errorCooldownUntil) { lastFormActionAt = now; return }
+            errorRepeats++
+            continueTaps = 0
+            greyTries = 0
+            continueSig = ""
+            errorCooldownUntil = now + 2500L
+            ack()?.let { smartClick(it.node, it.rect, 2) }
+            if (errorRepeats >= 3) {
+                block("BDV mostró «Ocurrió un error inesperado» $errorRepeats veces seguidas en «$lastFormScreen». Dejo de tocar Continuar y Monto.")
+                return
+            }
+            logStatus(prefs, "BDV mostró un error inesperado (vez $errorRepeats de 3): cierro el aviso y espero 2,5 s sin tocar Continuar.")
             lastFormActionAt = now
             return
         }
+        if (now < errorCooldownUntil) { lastFormActionAt = now; return }
 
         // Máximo por operación que muestra BDV en esta apertura.
         val limitMatch = Regex("""monto maximo[^0-9]{0,120}([0-9][0-9.,]*)""").find(joined)
@@ -1747,159 +1848,303 @@ class BdvAccessibilityService : AccessibilityService() {
                 .putString("limit_text", limitMatch!!.groupValues[1]).apply()
         }
 
+        // Texto que BDV muestra en el campo cuyo rótulo es [sel]: el propio
+        // valor de la casilla (si el rótulo es su hint) o las líneas justo debajo.
+        val labelWords = listOf(
+            "cuenta a debitar", "cuenta de origen", "cuenta origen", "cuenta destino", "cuenta de destino",
+            "monto", "destino de los fondos", "destino de fondos", "actividad economica", "actividades economicas"
+        )
+        fun fieldValue(sel: L): String {
+            val parts = mutableListOf<String>()
+            if (sel.value.isNotBlank()) parts.add(sel.value)
+            // "Cuenta destino: 0102****1605" en un solo nodo.
+            val own = sel.text.substringAfter(':', "").trim()
+            if (own.isNotBlank()) parts.add(own)
+            val h = sel.rect.height().coerceAtLeast(24)
+            ls.filter { l ->
+                l !== sel && l.win == sel.win && !l.rect.isEmpty &&
+                    l.rect.top >= sel.rect.top - 4 && l.rect.top <= sel.rect.bottom + h * 3 &&
+                    l.rect.right > sel.rect.left - h && l.rect.left < sel.rect.right + h * 8 &&
+                    labelWords.none { w -> l.plain == w || l.plain.startsWith("$w ") } &&
+                    !l.plain.startsWith("selecciona") && !l.plain.startsWith("seleccione")
+            }.sortedBy { it.rect.top }.take(3).forEach { parts.add(it.text) }
+            return parts.distinct().joinToString(" · ")
+        }
+        fun findSel(vararg names: String): L? = ls.firstOrNull { l ->
+            names.any { n -> l.plain == n || l.plain.startsWith("$n ") || l.plain.startsWith("$n:") }
+        }
+        fun openField(sel: L): String {
+            if (sel.value.isNotBlank() || sel.node.isEditable) return smartClick(sel.node, sel.rect, 1)
+            if (clickUniqueExactLabel(root, sel.text)) return "clic en el campo"
+            val r = sel.rect
+            return if (!r.isEmpty && sendTap(r.exactCenterX(), r.bottom + r.height().toFloat())) "toque bajo el rótulo" else ""
+        }
+        fun continueNode(): L? = ls.filter { it.plain == "continuar" && !it.rect.isEmpty }
+            .distinctBy { it.rect.flattenToString() }.lastOrNull()
+        fun pressContinue(where: String, detail: String): Boolean {
+            val c = continueNode() ?: return false
+            if (now - lastContinueTapAt < 1200L) { lastFormActionAt = now; return true }
+            if (sig == continueSig) continueTaps++ else { continueSig = sig; continueTaps = 1 }
+            if (continueTaps > 3) {
+                block("$where: toqué Continuar 3 veces y BDV no cambió de ventana. $detail")
+                return true
+            }
+            lastContinueTapAt = now
+            val how = smartClick(c.node, c.rect, continueTaps + 1)
+            logStatus(prefs, "$where: Continuar (intento $continueTaps de 3, ${how.ifEmpty { "Android rechazó el toque" }}).")
+            lastFormActionAt = now
+            return true
+        }
+        lastFormScreen = lastScreenName
+
+        // ---------- Pantalla 3: Destino de los fondos y Actividad económica ----------
         val form3 = joined.contains("destino de los fondos") || joined.contains("actividad economica") ||
             joined.contains("actividades economicas")
         if (form3) {
             val submitted = prefs.getString("last_probe_amount_usd", null)?.toDoubleOrNull()
             if (limit != null && submitted != null && submitted > limit + 0.001) {
-                if (tapLabel("Limpiar")) {
+                val limpiar = ls.lastOrNull { it.plain == "limpiar" }
+                if (limpiar != null) {
+                    smartClick(limpiar.node, limpiar.rect, 2)
                     prefs.edit().remove("last_probe_amount_usd").apply()
-                    amountFormatAttempt = 0
-                    completedFormChoices.clear()
-                    status("BDV permite máximo $limit USD y se pidió $submitted. Limpiando para colocar $limit USD.")
+                    resetFormState()
+                    logStatus(prefs, "BDV permite máximo $limit USD y se pidió $submitted. Limpiando para colocar $limit USD.")
                 }
                 lastFormActionAt = now
                 return
             }
+            data class F(val key: String, val name: String, val selectors: List<String>, val options: List<String>)
             val fields = listOf(
-                Triple("funds_destination", listOf("Destino de los fondos", "Destino de fondos"), FUNDS_OPTIONS),
-                Triple("economic_activity", listOf("Actividad Economica", "Actividades económicas", "Actividad económica"), ACTIVITY_OPTIONS)
+                F("funds_destination", "Destino de los fondos", listOf("destino de los fondos", "destino de fondos"), FUNDS_OPTIONS),
+                F("economic_activity", "Actividad económica", listOf("actividad economica", "actividades economicas"), ACTIVITY_OPTIONS)
             )
-            for ((key, selectors, options) in fields) {
-                val name = if (key == "funds_destination") "Destino de los fondos" else "Actividad económica"
-                val wantedRaw = prefs.getString(key, "").orEmpty()
-                if (wantedRaw.isBlank()) {
-                    status("Elige $name en la pantalla principal de la app.")
-                    lastFormActionAt = now
-                    return
-                }
+            fun same(p: String, o: String): Boolean {
+                val pt = p.trimEnd('.', '…', ';', ' ')
+                val ot = o.trimEnd('.', '…', ';', ' ')
+                return pt == ot || (ot.length >= 12 && pt.length >= 12 && (ot.startsWith(pt) || pt.startsWith(ot)))
+            }
+            // ¿Hay una lista abierta? (3 o más opciones conocidas visibles)
+            val openList = fields.map { f ->
+                val op = f.options.map { plainText(it) }
+                f to ls.filter { l -> op.any { same(l.plain, it) } }.distinctBy { it.plain }.size
+            }.filter { it.second >= 3 }.maxByOrNull { it.second }?.first
+
+            if (openList != null) {
+                val wantedRaw = prefs.getString(openList.key, "").orEmpty().trim()
+                if (wantedRaw.isBlank()) { block("Falta elegir ${openList.name} en la pantalla principal de la app."); return }
                 val w = plainText(wantedRaw)
-                fun same(p: String, o: String): Boolean {
-                    val pt = p.trimEnd('.', '…', ';', ' ')
-                    return p == o || (o.length >= 15 && pt.length >= 15 && (o.startsWith(pt) || pt.startsWith(o)))
-                }
-                val optPlain = options.map { plainText(it) }
-                val visibleOptions = ls.filter { l -> optPlain.any { same(l.plain, it) } }
-                    .distinctBy { it.plain }.size
-                if (visibleOptions >= 3) {
-                    // La lista está abierta.
-                    val target = ls.filter { same(it.plain, w) && !it.rect.isEmpty }.lastOrNull()
-                    if (target != null) {
-                        tapRect(target.rect)
-                        completedFormChoices.add(key)
-                        pendingFormChoiceKey = null
-                        status("$name: $wantedRaw seleccionado.")
-                    } else {
-                        var scroller: AccessibilityNodeInfo? = null
-                        fun findScroll(n: AccessibilityNodeInfo?) {
-                            if (n == null || scroller != null) return
-                            if (n.isScrollable && n.isVisibleToUser) { scroller = n; return }
-                            for (i in 0 until n.childCount) findScroll(n.getChild(i))
-                        }
-                        findScroll(root)
-                        val sc = scroller
-                        if (sc != null) {
-                            if (!choiceScrollBackward) {
-                                if (!sc.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) choiceScrollBackward = true
-                            } else if (!sc.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
-                                choiceScrollBackward = false
-                            }
-                        }
-                        status("Buscando $wantedRaw en la lista de $name…")
+                val target = ls.filter { same(it.plain, w) && !it.rect.isEmpty }.lastOrNull()
+                if (target != null) {
+                    val pickKey = openList.key + ":pick"
+                    val t = (choiceTries[pickKey] ?: 0) + 1
+                    choiceTries[pickKey] = t
+                    if (t > 4) { block("${openList.name}: toqué «$wantedRaw» 4 veces y la lista no se cerró."); return }
+                    // Si la opción ya está marcada y la lista pide confirmar, confirmar.
+                    val confirmBtn = ls.lastOrNull { it.plain in listOf("aceptar", "seleccionar", "listo", "ok") && !it.rect.isEmpty }
+                    val how = if ((target.node.isChecked || target.node.isSelected) && confirmBtn != null) {
+                        "confirmado con ${confirmBtn.text}: " + smartClick(confirmBtn.node, confirmBtn.rect, 2)
+                    } else smartClick(target.node, target.rect, t + 1)
+                    pendingFormChoiceKey = openList.key
+                    pendingFormChoiceAt = now
+                    logStatus(prefs, "${openList.name}: elijo «$wantedRaw» ($how). Verificando que quede en el campo…")
+                } else {
+                    val s = (choiceScrolls[openList.key] ?: 0) + 1
+                    choiceScrolls[openList.key] = s
+                    if (s > 14) { block("${openList.name}: no encuentro «$wantedRaw» en la lista aunque la desplacé."); return }
+                    // Desplazar el contenedor de la lista (el padre desplazable de una opción visible).
+                    val op = openList.options.map { plainText(it) }
+                    var scroller: AccessibilityNodeInfo? = null
+                    ls.filter { l -> op.any { same(l.plain, it) } }.lastOrNull()?.let { opt ->
+                        var p: AccessibilityNodeInfo? = opt.node
+                        var d = 0
+                        while (p != null && d < 10) { if (p.isScrollable) { scroller = p; break }; p = p.parent; d++ }
                     }
-                    lastFormActionAt = now
-                    return
+                    val sc = scroller
+                    val forward = s <= 7
+                    val moved = sc?.performAction(
+                        if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                    ) ?: false
+                    if (!moved) {
+                        // Respaldo: deslizar con el dedo dentro de la lista.
+                        val any = ls.filter { l -> op.any { same(l.plain, it) } }.lastOrNull()
+                        if (any != null) {
+                            val x = any.rect.exactCenterX()
+                            val y = any.rect.exactCenterY()
+                            val path = Path().apply {
+                                moveTo(x, y)
+                                lineTo(x, if (forward) y - 500f else y + 500f)
+                            }
+                            dispatchGesture(
+                                GestureDescription.Builder()
+                                    .addStroke(GestureDescription.StrokeDescription(path, 0L, 250L)).build(),
+                                null, null
+                            )
+                        }
+                    }
+                    logStatus(prefs, "${openList.name}: busco «$wantedRaw» en la lista (desplazamiento $s).")
                 }
-                if (ls.any { same(it.plain, w) }) {
-                    completedFormChoices.add(key)
+                lastFormActionAt = now
+                return
+            }
+
+            // Lista cerrada: validar cada campo con lo que BDV muestra.
+            val report = mutableListOf<String>()
+            for (f in fields) {
+                val wantedRaw = prefs.getString(f.key, "").orEmpty().trim()
+                if (wantedRaw.isBlank()) { block("Falta elegir ${f.name} en la pantalla principal de la app."); return }
+                val w = plainText(wantedRaw)
+                val sel = findSel(*f.selectors.toTypedArray())
+                val value = sel?.let { fieldValue(it) }.orEmpty()
+                val ok = if (sel != null) {
+                    value.split(" · ").any { same(plainText(it), w) } || sel.plain.contains(w)
+                } else ls.any { same(it.plain, w) }
+                if (ok) {
+                    if (f.key !in verifiedChoices) {
+                        verifiedChoices.add(f.key)
+                        completedFormChoices.add(f.key)
+                        BotLog.add(prefs, "✓ ${f.name} verificado: «$wantedRaw».")
+                    }
+                    if (pendingFormChoiceKey == f.key) pendingFormChoiceKey = null
+                    report.add("${f.name}=✓")
                     continue
                 }
-                val sel = ls.firstOrNull { l -> selectors.any { plainText(it) == l.plain } }
-                if (sel != null) {
-                    openSelector(sel)
-                    pendingFormChoiceKey = key
-                    choiceScrollBackward = false
-                    status("Abriendo lista $name.")
+                verifiedChoices.remove(f.key)
+                if (sel == null) {
+                    hbWait(prefs, "no veo el campo ${f.name}")
                     lastFormActionAt = now
                     return
                 }
+                val t = (choiceTries[f.key] ?: 0) + 1
+                choiceTries[f.key] = t
+                if (t > 3) {
+                    block("${f.name} no muestra «$wantedRaw» tras 3 intentos (el campo muestra «${value.ifBlank { "vacío" }}»).")
+                    return
+                }
+                choiceTries.remove(f.key + ":pick")
+                choiceScrolls.remove(f.key)
+                val how = openField(sel)
+                pendingFormChoiceKey = f.key
+                pendingFormChoiceAt = now
+                logStatus(prefs, "Abro ${f.name} (intento $t de 3) para elegir «$wantedRaw» (${how.ifEmpty { "sin toque" }}).")
+                lastFormActionAt = now
+                return
             }
-            if (tapLabel("Continuar")) {
-                prefs.edit().putBoolean("final_continue_sent", true)
-                    .putLong("final_continue_at", now).apply()
-                status("Destino y Actividad listos; tocando Continuar.")
-            }
+            // Ambos campos verificados: Continuar con límite de 3 toques.
+            val fieldErrors = ls.filter {
+                it.plain.contains("requerido") || it.plain.contains("obligatorio") || it.plain.contains("invalido")
+            }.joinToString("; ") { it.text }
+            if (pressContinue(
+                    "Pantalla 3 (Destino y Actividad listos)",
+                    "Campos: ${report.joinToString(", ")}" + if (fieldErrors.isNotBlank()) ". BDV indica: $fieldErrors" else "."
+                )) {
+                if (formBlockReason.isEmpty()) {
+                    prefs.edit().putBoolean("final_continue_sent", true).putLong("final_continue_at", now).apply()
+                }
+            } else hbWait(prefs, "no veo Continuar en Pantalla 3")
             lastFormActionAt = now
             return
         }
 
         // Recibo de compra (después de Destino/Actividad): tocar Continuar.
         if (prefs.getBoolean("final_continue_sent", false) && ls.none { it.plain == "limpiar" }) {
-            if (tapLabel("Continuar")) {
-                prefs.edit().putLong("final_continue_at", now).apply()
-                status("Recibo de compra: tocando Continuar.")
-            }
+            if (pressContinue("Recibo de compra", "")) prefs.edit().putLong("final_continue_at", now).apply()
             lastFormActionAt = now
             return
         }
 
-        // 3. Pantalla de cuentas y monto.
-        val originSel = ls.firstOrNull { it.plain in listOf("cuenta a debitar", "cuenta de origen", "cuenta origen") }
-        val destSel = ls.firstOrNull { it.plain in listOf("cuenta destino", "cuenta de destino") }
-        val originSelected = Regex("""saldo disponible:?\s*[0-9][0-9.,]*\s*bs""").containsMatchIn(joined)
-        val destSelected = Regex("""saldo disponible:?\s*[0-9][0-9.,]*\s*(\$|usd)""").containsMatchIn(joined)
-        val accountNumber = Regex("""\d{4}[\d*•xX ]{4,}\d{3,4}""")
+        // ---------- Pantallas 1–2: cuentas y monto ----------
+        val vesSuffix = prefs.getString("bdv_ves_suffix", "").orEmpty().filter { it.isDigit() }.takeLast(4)
+        val usdSuffix = prefs.getString("bdv_usd_suffix", "").orEmpty().filter { it.isDigit() }.takeLast(4)
+        val originSel = findSel("cuenta a debitar", "cuenta de origen", "cuenta origen")
+        val destSel = findSel("cuenta destino", "cuenta de destino")
+        val originValue = originSel?.let { fieldValue(it) }.orEmpty()
+        val destValue = destSel?.let { fieldValue(it) }.orEmpty()
+        val originLast4 = last4(originValue)
+        val destLast4 = last4(destValue)
+        val vesSaldo = Regex("""saldo disponible:?\s*[0-9][0-9.,]*\s*bs""").containsMatchIn(joined)
+        val originOk = originSel == null ||
+            (originLast4.isNotEmpty() && (vesSuffix.isEmpty() || originLast4 == vesSuffix)) ||
+            (originLast4.isEmpty() && vesSuffix.isEmpty() && vesSaldo)
+        val destPlain = plainText(destValue)
+        val destOk = destSel == null || (
+            destLast4.isNotEmpty() && destLast4 != originLast4 &&
+                (usdSuffix.isEmpty() || destLast4 == usdSuffix) &&
+                (pickedDestLast4.isEmpty() || usdSuffix.isNotEmpty() || destLast4 == pickedDestLast4)
+            ) || (
+            destLast4.isEmpty() && usdSuffix.isEmpty() &&
+                (destPlain.contains("usd") || destPlain.contains("dolar") || destPlain.contains("$"))
+            )
 
+        // Lista de cuentas abierta: elegir y luego VERIFICAR en el campo.
         val kind = pendingAccountKind
-        if (kind != null && !(if (kind == "VES") originSelected else destSelected)) {
-            var options = collectAccountOptionLabels(root, kind)
-            if (options.size != 1) {
-                val exclude = prefs.getString("selected_origin_account_label", "").orEmpty()
-                options = ls.map { it.text }.filter { accountNumber.containsMatchIn(it) }
-                    .filter { kind == "VES" || it != exclude }.distinct()
+        if (kind != null && now - accountListOpenedAt < 6000L) {
+            val otherLast4 = if (kind == "USD") originLast4 else destLast4
+            val accounts = ls.filter { acctRx.containsMatchIn(it.text) && !it.rect.isEmpty }
+                .groupBy { last4(it.text) }.mapNotNull { (_, v) -> v.lastOrNull() }
+                .filter { otherLast4.isEmpty() || last4(it.text) != otherLast4 }
+            val byCurrency = accounts.filter {
+                val p = it.plain
+                if (kind == "USD") p.contains("usd") || p.contains("dolar") || p.contains("$") || p.contains("moneda extranjera")
+                else p.contains("bs") || p.contains("bolivar") || p.contains("corriente") || p.contains("ahorro")
             }
-            // Cuentas de la usuaria: corriente ••0097 (Bs) y dólares ••1605.
-            val wantedSuffix = if (kind == "VES") prefs.getString("bdv_ves_suffix", "0097").orEmpty()
-                else prefs.getString("bdv_usd_suffix", "1605").orEmpty()
-            val preferred = options.filter { wantedSuffix.isNotBlank() && it.replace(" ", "").endsWith(wantedSuffix) }
-            val pick = preferred.singleOrNull() ?: options.singleOrNull()
+            val cands = if (byCurrency.isNotEmpty()) byCurrency else accounts
+            val suffix = if (kind == "VES") vesSuffix else usdSuffix
+            val pick = if (suffix.isNotEmpty()) cands.firstOrNull { last4(it.text) == suffix } else cands.firstOrNull()
+            val fieldName = if (kind == "VES") "Cuenta a debitar (Bs)" else "Cuenta destino (USD)"
             if (pick != null) {
-                val hit = ls.lastOrNull { it.text == pick }
-                if (hit != null && tapRect(hit.rect)) {
-                    prefs.edit().putString(
-                        if (kind == "VES") "selected_origin_account_label" else "selected_destination_account_label", pick
-                    ).apply()
-                    status(if (kind == "VES") "Cuenta en bolívares seleccionada." else "Cuenta en dólares seleccionada.")
-                    pendingAccountKind = null
-                }
-            } else if (options.size > 1) {
-                status("BDV muestra varias cuentas de esta moneda; no puedo saber cuál elegir.")
-            } else if (now - formAccountPendingAt > 3000L) {
+                val how = smartClick(pick.node, pick.rect, 2)
+                if (kind == "VES") pickedOriginLast4 = last4(pick.text) else pickedDestLast4 = last4(pick.text)
+                logStatus(prefs, "$fieldName: elijo ${maskOf(pick.text)} ($how). Verificando el campo…")
                 pendingAccountKind = null
+            } else if (cands.isNotEmpty() && suffix.isNotEmpty() && now - accountListOpenedAt > 2500L) {
+                block("$fieldName: ninguna cuenta visible termina en $suffix (veo: ${cands.joinToString { "••" + last4(it.text) }}).")
+                return
+            } else {
+                hbWait(prefs, "esperando la lista de cuentas")
             }
             lastFormActionAt = now
             return
         }
         pendingAccountKind = null
-        if (!originSelected && originSel != null) {
-            openSelector(originSel)
-            pendingAccountKind = "VES"
-            formAccountPendingAt = now
-            status("Abriendo Cuenta a debitar (bolívares).")
-            lastFormActionAt = now
-            return
-        }
-        if (!destSelected && destSel != null) {
-            openSelector(destSel)
-            pendingAccountKind = "USD"
-            formAccountPendingAt = now
-            status("Abriendo Cuenta destino (dólares).")
-            lastFormActionAt = now
-            return
-        }
 
-        // Ambas cuentas listas: colocar el monto y tocar Continuar.
-        var amountField = findUniquelyLabelledAmountField(root)
+        if (!originOk && originSel != null) {
+            originTries++
+            if (originTries > 3) {
+                block("Cuenta a debitar no muestra la cuenta en bolívares${if (vesSuffix.isNotEmpty()) " ••$vesSuffix" else ""} tras 3 intentos (campo: «${originValue.ifBlank { "vacío" }}»).")
+                return
+            }
+            val how = openField(originSel)
+            pendingAccountKind = "VES"
+            accountListOpenedAt = now
+            logStatus(prefs, "Abro Cuenta a debitar (intento $originTries de 3, ${how.ifEmpty { "sin toque" }}).")
+            lastFormActionAt = now
+            return
+        }
+        if (!destOk && destSel != null) {
+            destTries++
+            if (destTries > 3) {
+                block("Cuenta destino (USD) no quedó seleccionada: el campo muestra «${destValue.ifBlank { "vacío" }}»${if (usdSuffix.isNotEmpty()) " y se esperaba ••$usdSuffix" else ""}.")
+                return
+            }
+            val how = openField(destSel)
+            pendingAccountKind = "USD"
+            accountListOpenedAt = now
+            logStatus(prefs, "Abro Cuenta destino en dólares (intento $destTries de 3, ${how.ifEmpty { "sin toque" }}).")
+            lastFormActionAt = now
+            return
+        }
+        if (destSel != null && !prefs.getBoolean("destination_account_selected", false)) {
+            prefs.edit().putBoolean("origin_account_selected", true)
+                .putBoolean("destination_account_selected", true)
+                .putString("selected_destination_account_label", maskOf(destValue)).apply()
+            BotLog.add(prefs, "✓ Cuentas verificadas: debitar ${if (originLast4.isNotEmpty()) "••$originLast4" else "(por defecto)"}, destino ••$destLast4.")
+        }
+        val accountsDetail = "Cuentas: debitar ${if (originLast4.isNotEmpty()) "••$originLast4" else "por defecto"}, destino ${if (destLast4.isNotEmpty()) "••$destLast4" else "—"}."
+
+        // Casilla Monto.
+        val amountLabelVisible = ls.any { it.plain == "monto" || it.plain.startsWith("monto (") || it.plain.startsWith("monto:") }
+        var amountField: AccessibilityNodeInfo? = null
+        for (r in bdvRoots(root)) { amountField = findUniquelyLabelledAmountField(r); if (amountField != null) break }
         if (amountField == null) {
             val editables = mutableListOf<AccessibilityNodeInfo>()
             fun ed(n: AccessibilityNodeInfo?) {
@@ -1907,100 +2152,254 @@ class BdvAccessibilityService : AccessibilityService() {
                 if (n.isEditable && n.isVisibleToUser && !n.isPassword) editables.add(n)
                 for (i in 0 until n.childCount) ed(n.getChild(i))
             }
-            ed(root)
-            val acct = Regex("""\d{4}[\d*•xX ]{4,}\d{3,4}""")
+            for (r in bdvRoots(root)) ed(r)
             amountField = editables.firstOrNull { plainText(it.hintText?.toString().orEmpty()).startsWith("monto") }
-                ?: editables.firstOrNull { plainText(it.text?.toString().orEmpty()).startsWith("monto") }
                 ?: editables.filter { e ->
                     val t = e.text?.toString().orEmpty()
-                    !acct.containsMatchIn(t) && !plainText(e.hintText?.toString().orEmpty()).startsWith("cuenta")
+                    val h = plainText(e.hintText?.toString().orEmpty())
+                    !acctRx.containsMatchIn(t) && !h.startsWith("cuenta") && !h.startsWith("destino") && !h.startsWith("actividad")
                 }.let { c ->
                     c.firstOrNull { (it.inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_NUMBER } ?: c.singleOrNull()
                 }
-            if (amountField == null) BotLog.add(prefs, "Pantalla 2: no encuentro la casilla Monto (${editables.size} campos editables).")
         }
         if (amountField == null) {
-            if (bothAccountsSeenAt == 0L) bothAccountsSeenAt = now
-            if (now - bothAccountsSeenAt > 2000L && tapLabel("Continuar")) {
-                status("Cuentas seleccionadas; tocando Continuar.")
+            if (amountLabelVisible) {
+                hbWait(prefs, "veo el rótulo Monto pero Android no expone la casilla")
+                lastFormActionAt = now
+                return
             }
+            // Pantalla 1 (solo cuentas, ya verificadas): Continuar.
+            if (!pressContinue("Pantalla 1 (cuentas verificadas)", accountsDetail)) hbWait(prefs, "no veo Continuar en Pantalla 1")
             lastFormActionAt = now
             return
         }
-        bothAccountsSeenAt = 0L
+        val field: AccessibilityNodeInfo = amountField ?: return
         val configured = prefs.getString("target_usd", null)?.let { parseBdvNumber(it) }?.takeIf { it > 0 }
         if (configured == null) {
-            status("Coloca el monto en USD en la pantalla principal de la app.")
-            lastFormActionAt = now
+            block("Escribe el monto en USD en «Monto a comprar» de la pantalla principal.")
             return
         }
         val knownLimit = prefs.getString("limit_usd", null)?.toDoubleOrNull()?.takeIf { it > 0 }
         val target = if (knownLimit != null && knownLimit < configured) knownLimit else configured
-        val current = Regex("""[0-9][0-9.,]*""").find(amountField.text?.toString().orEmpty())
-            ?.value?.let { parseBdvNumber(it) }
+        val targetTxt = String.format(Locale.US, "%.2f", target).replace('.', ',')
+
+        // Lectura de lo que hay en la casilla: vacío, hint ("Monto máximo
+        // 500.00 USD") o 0 cuentan como vacío y se respeta el monto configurado.
+        val rawCur = field.text?.toString()?.trim().orEmpty()
+        val hint = field.hintText?.toString()?.trim().orEmpty()
+        val current = if (field.isShowingHintText || rawCur.isBlank() || rawCur == hint ||
+            plainText(rawCur).contains("maximo")) null
+        else Regex("""[0-9][0-9.,]*""").find(rawCur)?.value?.let { parseBdvNumber(it) }?.takeIf { it > 0.0001 }
+
         if (current == null || kotlin.math.abs(current - target) > 0.001) {
-            val whole = BigDecimal.valueOf(target).stripTrailingZeros().toPlainString()
+            // Dar a BDV ~0,7 s para aplicar su máscara antes de releer.
+            if (amountWrites > 0 && now - lastAmountWriteAt < 700L) { lastFormActionAt = now; return }
+            if (amountWrites >= 4) {
+                block("Monto: escribí $targetTxt USD 4 veces y la casilla muestra «${rawCur.ifBlank { "vacío" }}». Campo que falla: Monto.")
+                return
+            }
+            // Aprender el formato de la casilla con lo que quedó escrito:
+            //   1 = "15,00"   0 = "1500" (máscara de derecha a izquierda)   2 = "15"
+            if (amountWrites > 0) {
+                amountFormat = when {
+                    current != null && kotlin.math.abs(current - target * 100) < 0.01 -> 2
+                    current != null && kotlin.math.abs(current - target / 100) < 0.0001 -> 0
+                    else -> when (amountFormat) { 1 -> 0; 0 -> 2; else -> 1 }
+                }
+            }
+            if (amountFormat < 0) amountFormat = 1
             val cents = String.format(Locale.US, "%.2f", target)
-            // La casilla Monto de BDV escribe de derecha a izquierda (27 → 0,27),
-            // así que 50 USD se envía como "5000" → 50,00. Se verifica lo que quedó.
-            val formats = listOf(cents.replace(".", ""), cents.replace('.', ','), whole)
-            val text = formats[amountFormatAttempt % formats.size]
-            amountFormatAttempt++
+            val text = when (amountFormat) {
+                0 -> cents.replace(".", "")
+                2 -> BigDecimal.valueOf(target).stripTrailingZeros().toPlainString()
+                else -> cents.replace('.', ',')
+            }
+            field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
             }
-            amountField.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            if (amountFormatAttempt <= 3) {
-                amountField.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                status("Pantalla 2: escribiendo el monto $text USD (el que pusiste en Monto a comprar).")
-            } else {
-                // BDV no aceptó la escritura directa: borrar y pegar el monto.
+            var how = "escrito"
+            if (amountWrites == 3 || !field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                // Respaldo: borrar y pegar.
                 val clear = Bundle().apply {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
                 }
-                amountField.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clear)
+                field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clear)
                 val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 cm.setPrimaryClip(android.content.ClipData.newPlainText("monto", text))
-                val r = android.graphics.Rect()
-                amountField.getBoundsInScreen(r)
-                if (!r.isEmpty) sendTap(r.exactCenterX(), r.exactCenterY())
-                amountField.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-                status("Pantalla 2: BDV no aceptó la escritura; pegando el monto $text USD.")
+                field.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                how = "pegado"
             }
+            amountWrites++
+            lastAmountWriteAt = now
+            // El registro siempre muestra el monto configurado, no el formato interno.
+            logStatus(prefs, "Monto: $targetTxt USD $how en la casilla (intento $amountWrites de 4).")
             lastFormActionAt = now
             return
         }
-        // Si BDV deja Continuar en gris con el monto escrito, confirmar el teclado
-        // (✓) y, si sigue gris, volver a pegar el monto.
-        val continueDisabled = findAllByExactText(root, "Continuar").let { n -> n.isNotEmpty() && n.none { it.isEnabled } }
-        if (continueDisabled) {
-            continueGreyTries++
-            // Como haces tú a mano: tocar la casilla Monto y luego ✓ para que BDV reactive Continuar.
+        if (amountLoggedKey != targetTxt) {
+            amountLoggedKey = targetTxt
+            BotLog.add(prefs, "✓ Monto verificado en la casilla: $targetTxt USD.")
+        }
+
+        // Monto correcto. Continuar en gris → confirmar con ✓ (máx. 3).
+        val c = continueNode()
+        if (c == null) { hbWait(prefs, "no veo Continuar en Pantalla 2"); lastFormActionAt = now; return }
+        if (!nodeEnabled(c.node)) {
+            greyTries++
+            if (greyTries > 3) {
+                block("Continuar sigue gris tras 3 intentos con el monto $targetTxt USD. $accountsDetail Campo a revisar: Monto (o una cuenta sin validar).")
+                return
+            }
             val fr = android.graphics.Rect()
-            amountField.getBoundsInScreen(fr)
+            field.getBoundsInScreen(fr)
             if (!fr.isEmpty) sendTap(fr.exactCenterX(), fr.exactCenterY())
-            status("Continuar en gris: toco Monto y ✓ para reactivarlo.")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                amountField.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
             }
-            if (continueGreyTries % 4 == 0) {
-                amountFormatAttempt = 3
-                val clear = Bundle().apply {
-                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
-                }
-                amountField.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clear)
-                BotLog.add(prefs, "Continuar sigue gris con el monto; vuelvo a pegar el monto.")
-            }
-        } else continueGreyTries = 0
-        if (tapLabel("Continuar")) {
+            logStatus(prefs, "Continuar en gris: confirmo el monto con ✓ (intento $greyTries de 3).")
+            lastFormActionAt = now + 400L
+            return
+        }
+        greyTries = 0
+        if (pressContinue("Pantalla 2 (monto $targetTxt USD)", "$accountsDetail Casilla Monto: «$rawCur».")) {
             prefs.edit()
                 .putString("last_probe_amount_usd", target.toString())
                 .putBoolean("probe_submitted", true)
                 .apply()
-            status("Monto ${BigDecimal.valueOf(target).stripTrailingZeros().toPlainString()} USD listo; tocando Continuar.")
         }
         lastFormActionAt = now
     }
+
+    // ===================== utilidades del motor BDV =====================
+
+    /** Registra un estado; si se repite, el registro lo agrupa como (xN). */
+    private fun logStatus(prefs: android.content.SharedPreferences, msg: String) {
+        if (prefs.getString("last_service_status", "") == msg) BotLog.add(prefs, msg)
+        else prefs.edit().putString("last_service_status", msg).apply()
+    }
+
+    /** Ventanas de BDV (principal + listas/diálogos emergentes del mismo paquete). */
+    private fun bdvRoots(primary: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+        val pkg = primary.packageName?.toString().orEmpty()
+        val out = mutableListOf(primary)
+        try {
+            for (w in windows) {
+                val r = w.root ?: continue
+                if (r.packageName?.toString() == pkg && r.windowId != primary.windowId) out.add(r)
+            }
+        } catch (_: Exception) { }
+        return out
+    }
+
+    /** ¿Está visible el diálogo biométrico de Android (com.android.systemui)? Solo lee rótulos públicos. */
+    private fun biometricOnScreen(): Boolean {
+        try {
+            for (w in windows) {
+                val r = w.root ?: continue
+                val pkg = r.packageName?.toString().orEmpty()
+                if (!pkg.contains("systemui", true) && !pkg.contains("biometric", true)) continue
+                val sb = StringBuilder()
+                fun c(n: AccessibilityNodeInfo?, depth: Int) {
+                    if (n == null || depth > 14 || sb.length > 2000) return
+                    n.text?.let { sb.append(it).append(' ') }
+                    n.contentDescription?.let { sb.append(it).append(' ') }
+                    for (i in 0 until n.childCount) c(n.getChild(i), depth + 1)
+                }
+                c(r, 0)
+                val t = plainText(sb.toString())
+                if (listOf("huella", "biometr", "fingerprint", "sensor de", "touch the sensor", "autenticacion").any { t.contains(it) }) return true
+            }
+        } catch (_: Exception) { }
+        return false
+    }
+
+    /** Habilitado = el propio nodo y su contenedor clicable más cercano. */
+    private fun nodeEnabled(node: AccessibilityNodeInfo): Boolean {
+        if (!node.isEnabled) return false
+        var p: AccessibilityNodeInfo? = node
+        var d = 0
+        while (p != null && d < 6) {
+            if (p.isClickable) return p.isEnabled
+            p = p.parent
+            d++
+        }
+        return true
+    }
+
+    /**
+     * Clic robusto: ACTION_CLICK en el nodo → si devuelve false, en el
+     * contenedor padre clicable → si falla, toque por coordenadas del Rect
+     * visible. En intentos pares empieza por el toque real (BDV a veces
+     * acepta ACTION_CLICK sin reaccionar). Devuelve cómo se hizo o "".
+     */
+    private fun smartClick(node: AccessibilityNodeInfo?, rect: android.graphics.Rect, attempt: Int): String {
+        fun semantic(): String {
+            if (node == null) return ""
+            if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "ACTION_CLICK"
+            var p = node.parent
+            var d = 0
+            while (p != null && d < 6) {
+                if (p.isClickable && p.isVisibleToUser) {
+                    return if (p.isEnabled && p.performAction(AccessibilityNodeInfo.ACTION_CLICK)) "clic en contenedor" else ""
+                }
+                p = p.parent
+                d++
+            }
+            return ""
+        }
+        fun gesture(): String =
+            if (!rect.isEmpty && sendTap(rect.exactCenterX(), rect.exactCenterY())) "toque por coordenadas" else ""
+        return if (attempt % 2 == 1) semantic().ifEmpty { gesture() } else gesture().ifEmpty { semantic() }
+    }
+
+    /** Borra todo el estado del paso del formulario (reintentos, bloqueos, verificaciones). */
+    private fun resetFormState() {
+        formBlockReason = ""; formBlockSignature = ""
+        continueSig = ""; continueTaps = 0; lastContinueTapAt = 0L
+        errorCooldownUntil = 0L; errorRepeats = 0
+        amountWrites = 0; amountFormat = -1; lastAmountWriteAt = 0L; amountLoggedKey = ""
+        greyTries = 0; continueGreyTries = 0; amountFormatAttempt = 0
+        originTries = 0; destTries = 0; accountListOpenedAt = 0L
+        pickedOriginLast4 = ""; pickedDestLast4 = ""
+        choiceTries.clear(); choiceScrolls.clear(); verifiedChoices.clear()
+        completedFormChoices.clear()
+        pendingAccountKind = null; pendingFormChoiceKey = null
+        bothAccountsSeenAt = 0L; lastFormActionAt = 0L
+        choiceScrollBackward = false
+    }
+
+    /** Reinicia el ciclo completo: START/PAUSAR, atrás, otra app, inicio o pantalla bloqueada. */
+    private fun resetFlowState(prefs: android.content.SharedPreferences, reason: String?) {
+        resetNavigationCycle()
+        resetFormState()
+        compraAttempts = 0
+        lastScreenName = ""
+        lastCompraGestureAt = 0L
+        lastDivisasGestureAt = 0L
+        lastNoticeTapAt = 0L
+        hbWaitReason = ""
+        hbWaitLogged = ""
+        biometricVisible = false
+        prefs.edit().putBoolean("final_continue_sent", false)
+            .remove("final_continue_at")
+            .putBoolean("origin_account_selected", false)
+            .putBoolean("destination_account_selected", false)
+            .apply()
+        if (!reason.isNullOrBlank()) BotLog.add(prefs, reason)
+    }
+
+    private fun isLauncherPackage(pkg: String): Boolean {
+        if (pkg.contains("miui.home", true) || pkg.contains("launcher", true)) return true
+        return try {
+            val home = packageManager.resolveActivity(
+                android.content.Intent(android.content.Intent.ACTION_MAIN)
+                    .addCategory(android.content.Intent.CATEGORY_HOME), 0
+            )?.activityInfo?.packageName
+            home != null && home == pkg
+        } catch (_: Exception) { false }
+    }
+
 
     private fun findAllByExactText(root: AccessibilityNodeInfo?, label: String): List<AccessibilityNodeInfo> {
         val out = mutableListOf<AccessibilityNodeInfo>()
@@ -2052,10 +2451,34 @@ class BdvAccessibilityService : AccessibilityService() {
         val power = getSystemService(POWER_SERVICE) as PowerManager
         val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
         if (!power.isInteractive || keyguard.isKeyguardLocked) {
+            if (!leftBdvReset) {
+                leftBdvReset = true
+                resetFlowState(prefs, "Pantalla apagada o bloqueada: ciclo reiniciado. Seguirá al volver a BDV.")
+            }
             hbWait(prefs, "pantalla apagada o bloqueada"); return
         }
         val expected = prefs.getString("bdv_package", "").orEmpty().ifBlank { lastBdvPackage }
         if (expected.isBlank()) { hbWait(prefs, "no sé cuál es la app BDV (ábrela desde Iniciar asistente)"); return }
+
+        // Diálogo biométrico de Android (com.android.systemui): no tocar nada
+        // mientras esté visible; la persona pone la huella.
+        if (biometricOnScreen()) {
+            if (!biometricVisible) {
+                biometricVisible = true
+                BotLog.add(prefs, "🔒 Diálogo de huella visible: dejo de tocar Continuar/Monto y espero tu huella.")
+            }
+            hbWait(prefs, "huella en pantalla")
+            return
+        }
+        if (biometricVisible) {
+            biometricVisible = false
+            continueTaps = 0
+            greyTries = 0
+            continueSig = ""
+            lastFormActionAt = System.currentTimeMillis() + 300L
+            BotLog.add(prefs, "Huella resuelta; el bot continúa.")
+        }
+
         val active = rootInActiveWindow
         val root = when {
             active == null -> try {
@@ -2069,25 +2492,28 @@ class BdvAccessibilityService : AccessibilityService() {
             hbWait(prefs, "BDV no está al frente (ventana: ${active?.packageName ?: "ninguna"})")
             return
         }
+        leftBdvReset = false
 
-        data class Item(val text: String, val rect: android.graphics.Rect)
+        data class Item(val text: String, val rect: android.graphics.Rect, val node: AccessibilityNodeInfo)
         val items = mutableListOf<Item>()
         fun walk(n: AccessibilityNodeInfo?) {
             if (n == null || items.size > 500) return
             if (!n.isEditable && n.isVisibleToUser) {
                 val r = android.graphics.Rect()
                 n.getBoundsInScreen(r)
-                n.text?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { items.add(Item(it, r)) }
-                n.contentDescription?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { items.add(Item(it, r)) }
+                n.text?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { items.add(Item(it, r, n)) }
+                n.contentDescription?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { items.add(Item(it, r, n)) }
             }
             if (n.isVisibleToUser) {
                 n.hintText?.toString()?.trim()?.trimEnd(':')?.trim()?.takeIf { it.isNotBlank() }?.let {
-                    val r = android.graphics.Rect(); n.getBoundsInScreen(r); items.add(Item(it, r))
+                    val r = android.graphics.Rect(); n.getBoundsInScreen(r); items.add(Item(it, r, n))
                 }
             }
             for (i in 0 until n.childCount) walk(n.getChild(i))
         }
         walk(root)
+        // Evento vacío de accesibilidad (BDV redibujando): no sacar conclusiones.
+        if (items.isEmpty()) { hbWait(prefs, "BDV redibujando la pantalla"); return }
         val lower = items.map { it.text.lowercase(Locale.ROOT).trimEnd(':').trim() }
         val joined = lower.joinToString(" ")
         val pj = plainText(joined)
@@ -2095,10 +2521,10 @@ class BdvAccessibilityService : AccessibilityService() {
         // Registrar cada pantalla nueva que muestra BDV.
         val screenName = when {
             pj.contains("mecanismo cerrado") -> "Aviso: Mecanismo cerrado"
-            pj.contains("error inesperado") || pj.contains("error interno") -> "Aviso: error de BDV"
+            pj.contains("error inesperado") || pj.contains("error interno") || pj.contains("ocurrio un error") -> "Aviso: error de BDV"
             pj.contains("mas tarde") || pj.contains("intenta luego") -> "Aviso: operaciones más tarde"
             lower.any { it == "confirmar" || it == "confirmar compra" } -> "Pantalla 4: confirmar compra"
-            pj.contains("destino de los fondos") || pj.contains("actividad economica") -> "Pantalla 3: destino y actividad"
+            pj.contains("destino de los fondos") || pj.contains("actividad economica") || pj.contains("actividades economicas") -> "Pantalla 3: destino y actividad"
             lower.any { it == "monto" || it.startsWith("monto (") } -> "Pantalla 2: cuentas y monto"
             pj.contains("cuenta a debitar") || pj.contains("cuenta destino") -> "Pantalla 1: elegir cuentas"
             pj.contains("saldo disponible") && lower.any { it == "continuar" } -> "Pantalla de compra (cuentas/monto)"
@@ -2108,14 +2534,22 @@ class BdvAccessibilityService : AccessibilityService() {
             else -> "Pantalla no reconocida"
         }
         if (screenName != lastScreenName) {
+            // Volver atrás desde el formulario al menú: reiniciar el paso.
+            val leftForm = lastScreenName.startsWith("Pantalla") &&
+                (screenName.startsWith("Submenú") || screenName.startsWith("Inicio"))
             lastScreenName = screenName
             BotLog.add(prefs, "📱 $screenName")
+            if (leftForm && !prefs.getBoolean("final_continue_sent", false)) {
+                resetFormState()
+                BotLog.add(prefs, "Saliste del formulario: reinicio el paso y vuelvo a Divisas → Compra.")
+            }
         }
         // BDV volvió al inicio/submenú tras el último Continuar: empezar de nuevo.
         if ((screenName.startsWith("Submenú") || screenName.startsWith("Inicio")) &&
             prefs.getBoolean("final_continue_sent", false) &&
-            System.currentTimeMillis() - prefs.getLong("final_continue_at", 0L) > 15000L) {
+            System.currentTimeMillis() - prefs.getLong("final_continue_at", 0L) > 4000L) {
             prefs.edit().putBoolean("final_continue_sent", false).apply()
+            resetFormState()
             BotLog.add(prefs, "BDV regresó al inicio; reinicio el ciclo Divisas → Compra.")
         }
 
@@ -2173,29 +2607,32 @@ class BdvAccessibilityService : AccessibilityService() {
                 it.startsWith("actividad economica") || it.startsWith("actividad económica") ||
                 it.matches(Regex("""monto\s*\(usd\)"""))
         } ||
-            // Tras elegir una cuenta, BDV junta el rótulo con el número
-            // ("Cuenta destino: 0102****1605"): reconocerlo igual como formulario.
             screenName.startsWith("Pantalla") ||
             pj.contains("cuenta a debitar") || pj.contains("cuenta destino") ||
             pj.contains("destino de los fondos") || pj.contains("actividad economica") ||
             lower.any { it == "limpiar" } ||
             (pj.contains("saldo disponible") && lower.any { it == "continuar" }) ||
-            lower.any { it.startsWith("monto inferior") || it.startsWith("debes introducir un monto") }
+            lower.any { it.startsWith("monto inferior") || it.startsWith("debes introducir un monto") } ||
+            // Un error dentro del formulario sigue siendo parte del formulario.
+            (screenName == "Aviso: error de BDV" && lastFormActionAt > 0L)
         val nowHb = System.currentTimeMillis()
         // Una lista (cuentas / destino / actividad) puede abrirse en otra ventana
         // sin los rótulos del formulario: seguir en el formulario, no navegar.
         val listPending = (pendingAccountKind != null || pendingFormChoiceKey != null) &&
             nowHb - lastFormActionAt < 5000L
         if (formVisible || listPending) {
-            if (lower.any { it.startsWith("realizando operaci") }) return
+            if (lower.any { it.startsWith("realizando operaci") }) { hbWait(prefs, "BDV procesando"); return }
+            // Huella pedida dentro de BDV: respetarla, sin tocar Continuar/Monto.
+            if (listOf("huella", "biometr", "fingerprint").any { pj.contains(it) }) {
+                hbWait(prefs, "BDV pide tu huella"); return
+            }
             formStep(root, prefs)
             return
         }
-        // Después del último Continuar, dar tiempo a BDV antes de volver a navegar.
+        // Después del último Continuar, dar un margen corto a BDV antes de navegar.
         val finalAt = prefs.getLong("final_continue_at", 0L)
-        if (finalAt > 0 && nowHb - finalAt < 8000L) {
+        if (finalAt > 0 && nowHb - finalAt < 4000L) {
             hbWait(prefs, "respuesta de BDV tras Continuar")
-            prefs.edit().putString("last_service_status", "Esperando respuesta de BDV…").apply()
             return
         }
         val blocked = listOf(
@@ -2205,7 +2642,6 @@ class BdvAccessibilityService : AccessibilityService() {
         if (blocked) { hbWait(prefs, "BDV pide huella / comprobante"); return }
         if (lower.any { it.startsWith("realizando operaci") }) {
             hbWait(prefs, "BDV procesando")
-            prefs.edit().putString("last_service_status", "Autoclic ciclo $heartbeatCycles: BDV procesando…").apply()
             return
         }
 
@@ -2215,7 +2651,9 @@ class BdvAccessibilityService : AccessibilityService() {
         if (display.y <= 0) return
         val now = System.currentTimeMillis()
 
-        // Aviso del banco con un único botón Aceptar/OK: cerrarlo con toque real.
+        // Aviso del banco con un único botón Aceptar/OK (p. ej. "Las operaciones
+        // cambiarias estarán disponibles más tarde. Intenta luego."): cerrarlo y
+        // reintentar enseguida, sin esperas largas.
         val noticeWords = listOf(
             "más tarde", "mas tarde", "intenta luego", "intente luego", "cerrad",
             "no disponible", "error", "horario", "disponibles"
@@ -2225,11 +2663,12 @@ class BdvAccessibilityService : AccessibilityService() {
             (t == "aceptar" || t == "ok" || t == "entendido" || t == "cerrar") && !it.rect.isEmpty
         }.distinctBy { it.rect.flattenToString() }
         if (ack.size == 1 && noticeWords.any { joined.contains(it) }) {
-            if (now - lastNoticeTapAt >= 1200L) {
+            if (now - lastNoticeTapAt >= 500L) {
                 lastNoticeTapAt = now
-                val r = ack.first().rect
-                sendTap(r.exactCenterX(), r.exactCenterY())
-                prefs.edit().putString("last_service_status", "Autoclic ciclo $heartbeatCycles: cerrando aviso de BDV.").apply()
+                compraAttempts = 0
+                val a = ack.first()
+                val how = smartClick(a.node, a.rect, 2)
+                logStatus(prefs, "Ciclo $heartbeatCycles: BDV dice que Compra no está disponible; cierro el aviso ($how) y reintento.")
             }
             return
         }
@@ -2242,15 +2681,24 @@ class BdvAccessibilityService : AccessibilityService() {
                     it.rect.centerY() <= (display.y * 0.97f).toInt()
             }.distinctBy { it.rect.flattenToString() }
             if (compra.isNotEmpty()) {
-                if (now - lastCompraGestureAt >= 800L) {
+                // Clic inmediato: ACTION_CLICK → contenedor padre clicable →
+                // coordenadas del Rect visible. Se alterna el orden en cada
+                // intento porque BDV a veces acepta el clic sin abrir nada.
+                if (now - lastCompraGestureAt >= 400L) {
                     lastCompraGestureAt = now
-                    // Si BDV expone Compra dos veces (texto y contenedor), usar la más pequeña.
-                    val r = compra.minByOrNull { it.rect.width() * it.rect.height() }!!.rect
-                    if (sendTap(r.exactCenterX(), r.exactCenterY())) {
+                    compraAttempts++
+                    val c = compra.minByOrNull { it.rect.width() * it.rect.height() }!!
+                    val enabled = nodeEnabled(c.node)
+                    val how = smartClick(c.node, c.rect, compraAttempts)
+                    if (how.isNotEmpty()) {
                         hbTapped()
-                        rememberedCompra = android.graphics.PointF(r.exactCenterX(), r.exactCenterY())
-                        prefs.edit().putString("last_service_status", "Autoclic ciclo $heartbeatCycles: tocando Compra.").apply()
+                        rememberedCompra = android.graphics.PointF(c.rect.exactCenterX(), c.rect.exactCenterY())
                     }
+                    logStatus(
+                        prefs,
+                        if (enabled) "Ciclo $heartbeatCycles: Compra → ${how.ifEmpty { "Android rechazó el toque" }}."
+                        else "Ciclo $heartbeatCycles: Compra en gris; reintento cada 0,4 s (${how.ifEmpty { "sin toque" }})."
+                    )
                 }
             } else {
                 hbWait(prefs, "submenú abierto pero no veo Compra (probando OCR)")
@@ -2264,14 +2712,16 @@ class BdvAccessibilityService : AccessibilityService() {
                 it.rect.centerY() >= (display.y * 0.85f).toInt()
         }.distinctBy { it.rect.flattenToString() }
         if (divisas.isNotEmpty()) {
-            if (now - lastDivisasGestureAt >= 1500L && now - lastCompraGestureAt >= 700L) {
+            if (now - lastDivisasGestureAt >= 800L && now - lastCompraGestureAt >= 400L) {
                 lastDivisasGestureAt = now
-                val r = divisas.minByOrNull { it.rect.width() * it.rect.height() }!!.rect
+                compraAttempts = 0
+                val d = divisas.minByOrNull { it.rect.width() * it.rect.height() }!!
+                val r = d.rect
                 if (sendTap(r.exactCenterX(), r.exactCenterY())) {
                     hbTapped()
                     heartbeatCycles++
                     rememberedDivisas = android.graphics.PointF(r.exactCenterX(), r.exactCenterY())
-                    prefs.edit().putString("last_service_status", "Autoclic ciclo $heartbeatCycles: abriendo Divisas.").apply()
+                    logStatus(prefs, "Autoclic ciclo $heartbeatCycles: abriendo Divisas.")
                 }
             }
             return

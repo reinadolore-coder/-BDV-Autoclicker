@@ -21,8 +21,11 @@ object BotLog {
         if (clean.isEmpty() || clean in ignored) return
         val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         val lines = lines(prefs).toMutableList()
-        if (clean == lastMsg && lines.isNotEmpty()) {
+        // Agrupar repeticiones aunque cambie un contador (ciclo 12 → 13,
+        // "faltan 5 s" → "faltan 4 s"): se deja el texto más reciente con (xN).
+        if (lines.isNotEmpty() && (clean == lastMsg || groupKey(clean) == groupKey(lastMsg))) {
             repeat++
+            lastMsg = clean
             lines[lines.size - 1] = "$time  $clean  (x${repeat + 1})"
         } else {
             lastMsg = clean
@@ -32,6 +35,8 @@ object BotLog {
         while (lines.size > MAX) lines.removeAt(0)
         prefs.edit().putString(KEY, lines.joinToString("\n")).apply()
     }
+
+    private fun groupKey(m: String): String = m.replace(Regex("""\d+([.,]\d+)?"""), "#")
 
     fun lines(prefs: SharedPreferences): List<String> =
         prefs.getString(KEY, "").orEmpty().split("\n").filter { it.isNotBlank() }
