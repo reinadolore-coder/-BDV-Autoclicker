@@ -51,7 +51,7 @@ class BdvAccessibilityService : AccessibilityService() {
         private const val FORM_STEP = true
     }
     private var heartbeatCycles = 0
-    // ===== Motor BDV (23-dic E): estado del paso, reintentos y bloqueos =====
+    // ===== Motor BDV (23-dic F): estado del paso, reintentos y bloqueos =====
     private var formBlockReason = ""
     private var formBlockSignature = ""
     private var continueSig = ""
@@ -73,6 +73,8 @@ class BdvAccessibilityService : AccessibilityService() {
     private val choiceScrolls = mutableMapOf<String, Int>()
     private val verifiedChoices = mutableSetOf<String>()
     private var compraAttempts = 0
+    private var compraGreyLogged = false
+    private var lastGreyTapAt = 0L
     private var leftBdvReset = false
     private var biometricVisible = false
     private var lastFormScreen = ""
@@ -141,7 +143,7 @@ class BdvAccessibilityService : AccessibilityService() {
             val msg = p.getString(key, null)
             if (!msg.isNullOrBlank()) BotLog.add(p, msg)
         }
-        if (key == BotLog.KEY) mainHandler.post { refreshLogOverlay() }
+        if (key == BotLog.KEY || key == "visible_balance_usd" || key == "visible_balance_ves" || key == "bdv_logged_in") mainHandler.post { refreshLogOverlay() }
         // START / PAUSAR BOT (desde cualquier lugar): reiniciar el estado del paso.
         if (key == "automation_active" && !MercantilBot.isMercantilMode(p)) mainHandler.post { resetFlowState(p, null) }
     }
@@ -264,7 +266,7 @@ class BdvAccessibilityService : AccessibilityService() {
                     .putBoolean("automation_active", activate)
                     .putString(
                         "last_service_status",
-                        if (activate) "START pulsado (versión 23-dic E, motor BDV verificado). Comprobando la pantalla actual de Banco de Venezuela."
+                        if (activate) "START pulsado (versión 23-dic F, motor BDV verificado). Comprobando la pantalla actual de Banco de Venezuela."
                         else "Automatización pausada desde el botón flotante."
                     ).apply()
                 updateFloatingButton()
@@ -503,9 +505,17 @@ class BdvAccessibilityService : AccessibilityService() {
         }
         tv.maxLines = 6
         tv.maxWidth = (resources.displayMetrics.widthPixels * 0.62f).toInt()
+        tv.maxLines = 7
         val lines = BotLog.lines(prefs).takeLast(5)
         val body = if (lines.isEmpty()) "Registro del bot: sin acciones." else lines.joinToString("\n")
-        tv.text = body + "\n(toca = ocultar · arrastra = mover)"
+        // Primera línea fija: saldo en dólares leído de BDV (o "no disponible").
+        val usd = prefs.getString("visible_balance_usd", null)?.takeIf { it.isNotBlank() }
+        val header = when {
+            usd != null -> "\uD83D\uDCB5 Saldo USD: $usd"
+            prefs.getBoolean("bdv_logged_in", false) -> "\uD83D\uDCB5 Saldo USD: no disponible (BDV no lo muestra en esta pantalla)"
+            else -> "\uD83D\uDCB5 Saldo USD: no disponible (inicia sesión en BDV)"
+        }
+        tv.text = header + "\n" + body + "\n(toca = ocultar · arrastra = mover)"
     }
 
     private fun removeFloatingStartButton() {
@@ -835,6 +845,11 @@ class BdvAccessibilityService : AccessibilityService() {
             it.contains("$") || it.contains("USD", ignoreCase = true) ||
                 it.contains("dólar", ignoreCase = true) || it.contains("dolar", ignoreCase = true)
         } ?: nearbyAccountBalance("Saldo Cuenta USD", Regex("""(?i)\$|USD|d[oó]lares?"""))
+            ?: normalizedLabels.firstOrNull {
+                // Inicio de BDV: tarjeta de la cuenta en dólares ("USD 12,34" o "$ 12,34").
+                Regex("""(?i)^(USD|US\$|\$)\s*[0-9][0-9.,]*$|^[0-9][0-9.,]*\s*(USD|US\$|\$)$""").matches(it.trim()) &&
+                    !it.contains("500.00") && !it.contains("500,00")
+            }
         // No exigir igualdad exacta: BDV a veces entrega el encabezado y el
         // importe unidos en un mismo nodo accesible (o con texto adicional).
         val hasVesAccountHeading = normalizedLabels.any {
@@ -2053,8 +2068,10 @@ class BdvAccessibilityService : AccessibilityService() {
         }
 
         // ---------- Pantallas 1–2: cuentas y monto ----------
-        val vesSuffix = prefs.getString("bdv_ves_suffix", "").orEmpty().filter { it.isDigit() }.takeLast(4)
-        val usdSuffix = prefs.getString("bdv_usd_suffix", "").orEmpty().filter { it.isDigit() }.takeLast(4)
+        // Sin campos de cuenta en la app: el bot usa la cuenta en Bs que BDV trae
+        // por defecto y la cuenta en dólares que encuentre (cualquier cuenta).
+        val vesSuffix = ""
+        val usdSuffix = ""
         val originSel = findSel("cuenta a debitar", "cuenta de origen", "cuenta origen")
         val destSel = findSel("cuenta destino", "cuenta de destino")
         val originValue = originSel?.let { fieldValue(it) }.orEmpty()
@@ -2299,6 +2316,10 @@ class BdvAccessibilityService : AccessibilityService() {
                 val r = w.root ?: continue
                 val pkg = r.packageName?.toString().orEmpty()
                 if (!pkg.contains("systemui", true) && !pkg.contains("biometric", true)) continue
+                // Ignorar la barra de estado / notificaciones (ventanas pequeñas arriba):
+                // el diálogo de huella ocupa buena parte de la pantalla.
+                val wb = android.graphics.Rect(); w.getBoundsInScreen(wb)
+                if (wb.height() < resources.displayMetrics.heightPixels / 5) continue
                 val sb = StringBuilder()
                 fun c(n: AccessibilityNodeInfo?, depth: Int) {
                     if (n == null || depth > 14 || sb.length > 2000) return
@@ -2381,6 +2402,8 @@ class BdvAccessibilityService : AccessibilityService() {
         hbWaitReason = ""
         hbWaitLogged = ""
         biometricVisible = false
+        compraGreyLogged = false
+        lastGreyTapAt = 0L
         prefs.edit().putBoolean("final_continue_sent", false)
             .remove("final_continue_at")
             .putBoolean("origin_account_selected", false)
@@ -2530,8 +2553,8 @@ class BdvAccessibilityService : AccessibilityService() {
             pj.contains("saldo disponible") && lower.any { it == "continuar" } -> "Pantalla de compra (cuentas/monto)"
             lower.contains("venta") && lower.contains("retiro") -> "Submenú de Divisas abierto"
             pj.contains("comprobante") || pj.contains("exitos") -> "Comprobante / resultado"
-            lower.any { it == "divisas" } -> "Inicio o barra inferior de BDV"
-            else -> "Pantalla no reconocida"
+            lower.any { plainText(it).startsWith("divisas") } -> "Inicio o barra inferior de BDV"
+            else -> "Sin reconocer"
         }
         if (screenName != lastScreenName) {
             // Volver atrás desde el formulario al menú: reiniciar el paso.
@@ -2543,6 +2566,14 @@ class BdvAccessibilityService : AccessibilityService() {
                 resetFormState()
                 BotLog.add(prefs, "Saliste del formulario: reinicio el paso y vuelvo a Divisas → Compra.")
             }
+        }
+        // De vuelta en Inicio: limpiar cualquier estado de huella que quedara pegado.
+        if (screenName.startsWith("Inicio") &&
+            (prefs.getBoolean("biometric_prompt_pending", false) || biometricVisible)) {
+            biometricVisible = false
+            prefs.edit().putBoolean("biometric_prompt_pending", false)
+                .remove("biometric_origin_signature").apply()
+            BotLog.add(prefs, "Inicio de BDV: estado de huella limpiado.")
         }
         // BDV volvió al inicio/submenú tras el último Continuar: empezar de nuevo.
         if ((screenName.startsWith("Submenú") || screenName.startsWith("Inicio")) &&
@@ -2614,7 +2645,10 @@ class BdvAccessibilityService : AccessibilityService() {
             (pj.contains("saldo disponible") && lower.any { it == "continuar" }) ||
             lower.any { it.startsWith("monto inferior") || it.startsWith("debes introducir un monto") } ||
             // Un error dentro del formulario sigue siendo parte del formulario.
-            (screenName == "Aviso: error de BDV" && lastFormActionAt > 0L)
+            (screenName == "Aviso: error de BDV" && lastFormActionAt > 0L) ||
+            // Pantalla desconocida justo después de tocar algo del formulario.
+            (screenName == "Sin reconocer" && lastFormActionAt > 0L &&
+                System.currentTimeMillis() - lastFormActionAt < 8000L)
         val nowHb = System.currentTimeMillis()
         // Una lista (cuentas / destino / actividad) puede abrirse en otra ventana
         // sin los rótulos del formulario: seguir en el formulario, no navegar.
@@ -2636,7 +2670,9 @@ class BdvAccessibilityService : AccessibilityService() {
             return
         }
         val blocked = listOf(
-            "huella", "biométr", "biometric", "número de comprobante", "numero de comprobante",
+            "coloca tu huella", "coloque su huella", "coloque el dedo", "toca el sensor",
+            "autenticación biométrica", "autenticacion biometrica",
+            "número de comprobante", "numero de comprobante",
             "límite de tu compra diaria", "limite de tu compra diaria"
         ).any { joined.contains(it) }
         if (blocked) { hbWait(prefs, "BDV pide huella / comprobante"); return }
@@ -2684,21 +2720,39 @@ class BdvAccessibilityService : AccessibilityService() {
                 // Clic inmediato: ACTION_CLICK → contenedor padre clicable →
                 // coordenadas del Rect visible. Se alterna el orden en cada
                 // intento porque BDV a veces acepta el clic sin abrir nada.
-                if (now - lastCompraGestureAt >= 400L) {
-                    lastCompraGestureAt = now
-                    compraAttempts++
-                    val c = compra.minByOrNull { it.rect.width() * it.rect.height() }!!
-                    val enabled = nodeEnabled(c.node)
-                    val how = smartClick(c.node, c.rect, compraAttempts)
-                    if (how.isNotEmpty()) {
-                        hbTapped()
-                        rememberedCompra = android.graphics.PointF(c.rect.exactCenterX(), c.rect.exactCenterY())
+                val c = compra.minByOrNull { it.rect.width() * it.rect.height() }!!
+                val enabled = nodeEnabled(c.node)
+                if (enabled) {
+                    // Compra habilitada: clic inmediato (ACTION_CLICK → contenedor → Rect).
+                    if (compraGreyLogged) {
+                        compraGreyLogged = false
+                        BotLog.add(prefs, "Compra se habilitó: entrando.")
                     }
-                    logStatus(
-                        prefs,
-                        if (enabled) "Ciclo $heartbeatCycles: Compra → ${how.ifEmpty { "Android rechazó el toque" }}."
-                        else "Ciclo $heartbeatCycles: Compra en gris; reintento cada 0,4 s (${how.ifEmpty { "sin toque" }})."
-                    )
+                    if (now - lastCompraGestureAt >= 400L) {
+                        lastCompraGestureAt = now
+                        compraAttempts++
+                        val how = smartClick(c.node, c.rect, compraAttempts)
+                        if (how.isNotEmpty()) {
+                            hbTapped()
+                            rememberedCompra = android.graphics.PointF(c.rect.exactCenterX(), c.rect.exactCenterY())
+                        }
+                        logStatus(prefs, "Ciclo $heartbeatCycles: Compra habilitada → ${how.ifEmpty { "Android rechazó el toque" }}.")
+                    }
+                } else {
+                    // Compra en gris: no martillar. Se revisa el estado en cada
+                    // latido (0,5 s) y solo se prueba un toque cada 2 s por si
+                    // BDV no actualiza el estado accesible.
+                    if (!compraGreyLogged) {
+                        compraGreyLogged = true
+                        BotLog.add(prefs, "Compra está en gris (BDV aún no la habilita). Reviso cada 0,5 s y entro apenas se active.")
+                    }
+                    hbTapped()
+                    if (now - lastGreyTapAt >= 2000L && now - lastCompraGestureAt >= 400L) {
+                        lastGreyTapAt = now
+                        lastCompraGestureAt = now
+                        compraAttempts++
+                        smartClick(c.node, c.rect, compraAttempts)
+                    }
                 }
             } else {
                 hbWait(prefs, "submenú abierto pero no veo Compra (probando OCR)")
@@ -2707,22 +2761,28 @@ class BdvAccessibilityService : AccessibilityService() {
             return
         }
 
-        val divisas = items.filter {
-            it.text.trim().equals("Divisas", true) && !it.rect.isEmpty &&
-                it.rect.centerY() >= (display.y * 0.85f).toInt()
+        // Inicio de BDV: tocar Divisas automáticamente (sin esperar tu dedo).
+        // Acepta "Divisas" como texto o descripción ("Divisas, pestaña…") y
+        // prefiere el de la barra inferior.
+        val divisasAll = items.filter {
+            plainText(it.text).startsWith("divisas") && !it.rect.isEmpty &&
+                it.rect.centerY() >= (display.y * 0.30f).toInt()
         }.distinctBy { it.rect.flattenToString() }
+        val divisas = divisasAll.filter { it.rect.centerY() >= (display.y * 0.80f).toInt() }.ifEmpty { divisasAll }
         if (divisas.isNotEmpty()) {
+            compraGreyLogged = false
             if (now - lastDivisasGestureAt >= 800L && now - lastCompraGestureAt >= 400L) {
                 lastDivisasGestureAt = now
                 compraAttempts = 0
-                val d = divisas.minByOrNull { it.rect.width() * it.rect.height() }!!
+                val d = divisas.maxByOrNull { it.rect.centerY() }!!
                 val r = d.rect
-                if (sendTap(r.exactCenterX(), r.exactCenterY())) {
+                heartbeatCycles++
+                val how = smartClick(d.node, r, heartbeatCycles)
+                if (how.isNotEmpty()) {
                     hbTapped()
-                    heartbeatCycles++
                     rememberedDivisas = android.graphics.PointF(r.exactCenterX(), r.exactCenterY())
-                    logStatus(prefs, "Autoclic ciclo $heartbeatCycles: abriendo Divisas.")
                 }
+                logStatus(prefs, "Autoclic ciclo $heartbeatCycles: abriendo Divisas desde Inicio (${how.ifEmpty { "Android rechazó el toque" }}).")
             }
             return
         }
@@ -3104,7 +3164,7 @@ class BdvAccessibilityService : AccessibilityService() {
         // Mientras el latido navega Divisas -> Compra, esta lectura (solo saldos)
         // no debe acaparar las capturas de pantalla que el latido necesita.
         val navigating = lastScreenName.startsWith("Submenú") || lastScreenName.startsWith("Inicio") ||
-            lastScreenName == "Pantalla no reconocida" || lastScreenName.startsWith("Aviso")
+            lastScreenName == "Sin reconocer" || lastScreenName.startsWith("Aviso")
         if (!LEGACY_NAVIGATION && navigating &&
             getSharedPreferences("bdv_state", MODE_PRIVATE).getBoolean("automation_active", false)) {
             if (now - lastEventOcrAt < 8000L) return

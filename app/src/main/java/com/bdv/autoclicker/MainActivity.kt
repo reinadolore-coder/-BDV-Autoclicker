@@ -344,41 +344,9 @@ class MainActivity : Activity() {
             "Actividades de organizaciones y órganos extraterritoriales",
             "No aplica (Únicamente para clientes Personas Naturales)"
         ))
-        // Cuentas BDV: funciona con cualquier cuenta. Opcional: últimos 4 dígitos
-        // para cuando el usuario tiene varias cuentas en la misma moneda.
-        formChoiceCard.addView(text("Cuentas (opcional · últimos 4 dígitos)", 12f, muted, false).apply {
-            setPadding(0, dp(2), 0, dp(4))
-        })
-        val suffixRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun suffixField(hintText: String, key: String): EditText {
-            val prefsS = getSharedPreferences("bdv_state", MODE_PRIVATE)
-            return EditText(this).apply {
-                hint = hintText
-                inputType = android.text.InputType.TYPE_CLASS_NUMBER
-                filters = arrayOf(android.text.InputFilter.LengthFilter(4))
-                textSize = 14f
-                setTextColor(Color.WHITE)
-                setHintTextColor(Color.rgb(150, 170, 195))
-                setSingleLine(true)
-                setPadding(dp(10), dp(6), dp(10), dp(6))
-                background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, line)
-                setText(prefsS.getString(key, "").orEmpty())
-                addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { }
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { }
-                    override fun afterTextChanged(e: Editable?) {
-                        val digits = e?.toString().orEmpty().filter { it.isDigit() }
-                        if (digits.length == 4) prefsS.edit().putString(key, digits).apply()
-                        else prefsS.edit().remove(key).apply()
-                    }
-                })
-            }
-        }
-        suffixRow.addView(suffixField("Bs: cualquiera", "bdv_ves_suffix"),
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(6) })
-        suffixRow.addView(suffixField("USD: cualquiera", "bdv_usd_suffix"),
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        formChoiceCard.addView(suffixRow, fullWidth())
+        // Sin campos de cuenta: el bot trabaja con cualquier cuenta BDV.
+        getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+            .remove("bdv_ves_suffix").remove("bdv_usd_suffix").apply()
         topCards.addView(formChoiceCard, fullWidth())
         bdvSection.addView(middleCards, fullWidth())
         bdvSection.addView(space(6))
