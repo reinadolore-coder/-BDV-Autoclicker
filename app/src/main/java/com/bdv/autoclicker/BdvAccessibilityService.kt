@@ -51,7 +51,7 @@ class BdvAccessibilityService : AccessibilityService() {
         private const val FORM_STEP = true
     }
     private var heartbeatCycles = 0
-    // ===== Motor BDV (23-dic F): estado del paso, reintentos y bloqueos =====
+    // ===== Motor BDV (23-dic G): estado del paso, reintentos y bloqueos =====
     private var formBlockReason = ""
     private var formBlockSignature = ""
     private var continueSig = ""
@@ -143,7 +143,7 @@ class BdvAccessibilityService : AccessibilityService() {
             val msg = p.getString(key, null)
             if (!msg.isNullOrBlank()) BotLog.add(p, msg)
         }
-        if (key == BotLog.KEY || key == "visible_balance_usd" || key == "visible_balance_ves" || key == "bdv_logged_in") mainHandler.post { refreshLogOverlay() }
+        if (key == BotLog.KEY || key == "funds_block" || key == "visible_balance_usd" || key == "visible_balance_ves" || key == "bdv_logged_in") mainHandler.post { refreshLogOverlay() }
         // START / PAUSAR BOT (desde cualquier lugar): reiniciar el estado del paso.
         if (key == "automation_active" && !MercantilBot.isMercantilMode(p)) mainHandler.post { resetFlowState(p, null) }
     }
@@ -260,13 +260,13 @@ class BdvAccessibilityService : AccessibilityService() {
                 }
                 val activate = !prefs.getBoolean("automation_active", false)
                 resetFlowState(prefs, null)
-                if (activate) { heartbeatCycles = 0; leftBdvReset = false }
+                if (activate) { heartbeatCycles = 0; leftBdvReset = false; prefs.edit().remove("funds_block").apply() }
                 prefs.edit()
                     .putBoolean("final_continue_sent", false)
                     .putBoolean("automation_active", activate)
                     .putString(
                         "last_service_status",
-                        if (activate) "START pulsado (versión 23-dic F, motor BDV verificado). Comprobando la pantalla actual de Banco de Venezuela."
+                        if (activate) "START pulsado (versión 23-dic G, motor BDV verificado). Comprobando la pantalla actual de Banco de Venezuela."
                         else "Automatización pausada desde el botón flotante."
                     ).apply()
                 updateFloatingButton()
@@ -510,7 +510,9 @@ class BdvAccessibilityService : AccessibilityService() {
         val body = if (lines.isEmpty()) "Registro del bot: sin acciones." else lines.joinToString("\n")
         // Primera línea fija: saldo en dólares leído de BDV (o "no disponible").
         val usd = prefs.getString("visible_balance_usd", null)?.takeIf { it.isNotBlank() }
+        val fundsBlock = prefs.getString("funds_block", null)
         val header = when {
+            fundsBlock != null -> fundsBlock
             usd != null -> "\uD83D\uDCB5 Saldo USD: $usd"
             prefs.getBoolean("bdv_logged_in", false) -> "\uD83D\uDCB5 Saldo USD: no disponible (BDV no lo muestra en esta pantalla)"
             else -> "\uD83D\uDCB5 Saldo USD: no disponible (inicia sesión en BDV)"
@@ -2470,6 +2472,38 @@ class BdvAccessibilityService : AccessibilityService() {
         hbWaitLogged = ""
     }
 
+    /**
+     * Compara el monto configurado (USD × tasa, + 0,5 % si aplica) con el saldo
+     * en Bs leído de BDV. Si no alcanza: muestra "Saldo no disponible", deja de
+     * tocar Compra y pausa el bot. Devuelve true si detuvo el bot.
+     */
+    private fun stopIfNoFunds(prefs: android.content.SharedPreferences, screenBalanceVes: Double?): Boolean {
+        val requested = prefs.getString("target_usd", null)?.let { parseBdvNumber(it) }?.takeIf { it > 0 } ?: return false
+        val rate = (prefs.getString("bot_rate", null) ?: prefs.getString("bcv_rate", null))
+            ?.toDoubleOrNull()?.takeIf { it > 0 } ?: return false
+        val balance = screenBalanceVes ?: prefs.getString("visible_balance_ves", null)?.let { label ->
+            Regex("""([0-9][0-9.,]*)""").find(label)?.groupValues?.get(1)?.let { parseBdvNumber(it) }
+        } ?: return false
+        val fee = prefs.getBoolean("commission_enabled", true)
+        val required = requested * rate * (if (fee) 1.005 else 1.0)
+        if (balance + 0.005 >= required) {
+            if (prefs.contains("funds_block")) prefs.edit().remove("funds_block").apply()
+            return false
+        }
+        val msg = String.format(
+            Locale("es", "VE"),
+            "⛔ Saldo no disponible: %s USD necesitan Bs. %,.2f%s y tienes Bs. %,.2f. Bot detenido; no toco Compra.",
+            if (requested % 1.0 == 0.0) requested.toLong().toString() else String.format(Locale("es", "VE"), "%.2f", requested),
+            required, if (fee) " (con 0,5 %)" else "", balance
+        )
+        prefs.edit().putString("funds_block", msg)
+            .putBoolean("automation_active", false)
+            .putString("last_service_status", msg).apply()
+        updateFloatingButton()
+        Toast.makeText(this, "Saldo no disponible para ${prefs.getString("target_usd", "")} USD. Baja el monto y pulsa START.", Toast.LENGTH_LONG).show()
+        return true
+    }
+
     private fun heartbeatStep(prefs: android.content.SharedPreferences) {
         val power = getSystemService(POWER_SERVICE) as PowerManager
         val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
@@ -2540,6 +2574,17 @@ class BdvAccessibilityService : AccessibilityService() {
         val lower = items.map { it.text.lowercase(Locale.ROOT).trimEnd(':').trim() }
         val joined = lower.joinToString(" ")
         val pj = plainText(joined)
+
+        // Saldo en Bs visible en esta pantalla (Inicio o formulario: "Saldo disponible: Bs. X").
+        // Solo montos marcados como Bs (nunca el saldo de la cuenta en USD).
+        val screenVes = Regex("""(?i)saldo disponible:?\s*(?:bs\.?\s*([0-9][0-9.,]*)|([0-9][0-9.,]*)\s*bs)""")
+            .find(items.joinToString(" ") { it.text })?.let { m ->
+                m.groupValues[1].ifBlank { m.groupValues[2] }.let { parseBdvNumber(it) }
+            }
+            ?: items.takeIf { list -> list.none { plainText(it.text).startsWith("monto") } }
+                ?.firstOrNull { Regex("""(?i)^bs\.?\s*[0-9][0-9.,]*$""").matches(it.text.trim()) }
+                ?.let { parseBdvNumber(it.text.replace(Regex("""(?i)bs\.?"""), "").trim()) }
+        if (!prefs.getBoolean("final_continue_sent", false) && stopIfNoFunds(prefs, screenVes)) return
 
         // Registrar cada pantalla nueva que muestra BDV.
         val screenName = when {

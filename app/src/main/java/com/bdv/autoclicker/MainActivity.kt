@@ -1214,6 +1214,9 @@ class MainActivity : Activity() {
     private fun calculateTotal() {
         val requested = parseAmount(amount.text.toString())
         val rate = parseAmount(bcvRate.text.toString())
+        // Tasa que usa el bot para comprobar el saldo (actualizada o escrita a mano).
+        if (rate != null && rate > 0) getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+            .putString("bot_rate", rate.toString()).apply()
         if (!rateVerifiedToday || requested == null || rate == null || requested <= 0 || rate <= 0) {
             result.text = "Actualiza la tasa BCV vigente y revisa el monto."
             return
