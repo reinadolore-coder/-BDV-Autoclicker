@@ -130,6 +130,14 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
     /** El monto ya se leyó correcto en esta pantalla (no reescribir por lecturas vacías). */
     private var amountVerified = false
     private var amountDirtyLogged = false
+    /** Guardia del menú: falsa alarma ya registrada en esta pantalla. */
+    private var drawerFalseLogged = false
+    /** Fuera de Chrome (inicio de MIUI u otra app): desde cuándo y si ya se avisó. */
+    private var awaySince = 0L
+    /** Al volver a Chrome, no navegar hasta que la página se asiente. */
+    private var returnGraceUntil = 0L
+    /** Última vez que se vio un paso del formulario (para no rebotar al menú por un parpadeo). */
+    private var lastFormSeenAt = 0L
 
     private fun prefs() = svc.getSharedPreferences("bdv_state", Context.MODE_PRIVATE)
 
@@ -146,6 +154,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         lastFormStep = 0; advanceFrom = 0; advanceAt = 0L; advanceCount = 0
         navCooldownUntil = 0L; errorFirstAt = 0L; errorStreak = 0
         drawerCloseAt = 0L; drawerCloseTries = 0; amountVerified = false; amountDirtyLogged = false
+        drawerFalseLogged = false; awaySince = 0L; returnGraceUntil = 0L; lastFormSeenAt = 0L
     }
 
     private fun stepNumber(sc: String): Int = when (sc) {
@@ -159,9 +168,38 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         status(p, "⛔ $msg")
     }
 
-    /** Menú lateral (☰) abierto: se ven opciones que solo existen en el menú. */
-    private fun drawerOpen(nodes: List<N>): Boolean =
-        nodes.any { onScreen(it.rect) && (it.plain == "tpago" || it.plain == "venta de divisas" || it.plain == "envio de fondos") }
+    /** Opciones que solo aparecen juntas dentro del menú lateral (☰). «Tpago» sola NO cuenta:
+     *  Mercantil la muestra también como acceso directo en la página. */
+    private val drawerItems = setOf(
+        "tpago", "venta de divisas", "envio de fondos", "prestame", "credifacil", "prestame / credifacil",
+        "mercado de divisas", "cerrar sesion"
+    )
+
+    private fun drawerMarkers(nodes: List<N>): List<N> =
+        nodes.filter { onScreen(it.rect) && it.plain in drawerItems }.distinctBy { it.plain }
+
+    /**
+     * Menú lateral abierto DE VERDAD: al menos 3 opciones distintas del menú visibles,
+     * apiladas en columna (mismo borde izquierdo) y cubriendo la zona de «Datos de la compra».
+     * Si los rótulos del formulario se leen fuera del panel, el menú no está encima.
+     */
+    private fun drawerOpen(nodes: List<N>): Boolean {
+        val m = drawerMarkers(nodes)
+        if (m.size < 3) return false
+        val lefts = m.map { it.rect.left }
+        if (lefts.max() - lefts.min() > dp(48)) return false
+        val tops = m.map { it.rect.top }
+        if (tops.max() - tops.min() < dp(60)) return false   // en fila = barra de accesos, no menú
+        val panelRight = m.maxOf { it.rect.right }
+        val form = nodes.filter {
+            onScreen(it.rect) && (it.plain == "datos de la compra" || it.plain == "desde mi cuenta" ||
+                it.plain == "a mi cuenta" || it.plain == "origen de los fondos" || it.plain == "motivo de la compra" ||
+                it.plain.startsWith("monto a comprar"))
+        }
+        if (form.isEmpty()) return true
+        // Formulario visible a la derecha del panel o por debajo: el menú no lo tapa.
+        return form.any { it.rect.left < panelRight && it.rect.centerY() in tops.min()..m.maxOf { x -> x.rect.bottom } }
+    }
 
     /** Cierra el menú lateral sin tocar el formulario: botón cerrar o toque fuera del menú. */
     private fun closeDrawer(p: SharedPreferences, nodes: List<N>) {
@@ -343,8 +381,17 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
 
     private fun step(p: SharedPreferences) {
         val root = browserRoot() ?: run {
-            status(p, "Mercantil: abre Chrome con la página de Mercantil (sesión iniciada).")
+            // Fuera de Chrome (com.miui.home u otra app): avisar una sola vez y conservar el paso.
+            if (awaySince == 0L) {
+                awaySince = System.currentTimeMillis()
+                status(p, "Mercantil: estás fuera de Chrome; el bot espera sin tocar nada hasta que vuelvas a la página de Mercantil.")
+            }
             return
+        }
+        if (awaySince != 0L) {
+            awaySince = 0L
+            returnGraceUntil = System.currentTimeMillis() + 2500L
+            lastActionAt = System.currentTimeMillis()
         }
         val webs = findWebViews(root)
         val nodes = mutableListOf<N>()
@@ -365,7 +412,8 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             has("compra fue exitosa") || (has("listo") && has("exitosa")) -> "exito"
             errorVisible(nodes, indicador) -> "error"
             has("sesion ha expirado") || has("sesion expirada") || has("su sesion ha finalizado") || has("tu sesion ha finalizado") -> "sesion"
-            has("saldo insuficiente") || has("fondos insuficientes") -> "saldo"
+            has("saldo insuficiente") || has("fondos insuficientes") ||
+                saldoError(nodes) -> "saldo"
             indicador == 4 || stepIs(nodes, 4, "declaracion jurada") || has("acepto la declaracion jurada") -> "paso4"
             indicador == 3 || stepIs(nodes, 3, "verifica tu operacion") || has("para ejecutar la operacion, valida") -> "paso3"
             indicador == 2 || stepIs(nodes, 2, "completa los datos") ||
@@ -386,6 +434,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             amountDirtyLogged = false
             declTapAt = 0L
             drawerCloseTries = 0
+            drawerFalseLogged = false
             val n = stepNumber(newScreen)
             if (n > 0) {
                 if (n > prevStep && prevStep > 0) {
@@ -400,8 +449,21 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
 
         // Guardia del menú lateral: con el menú abierto no se toca el formulario.
         if (stepNumber(screen) > 0 || screen == "error") {
-            if (drawerOpen(nodes)) { closeDrawer(p, nodes); return }
-            drawerCloseTries = 0
+            lastFormSeenAt = System.currentTimeMillis()
+            if (drawerOpen(nodes)) {
+                if (drawerCloseTries < 4) { closeDrawer(p, nodes); return }
+                // Tras 4 intentos: si los campos del formulario se leen, era falsa alarma; sigo.
+                val formReadable = nodes.count {
+                    onScreen(it.rect) && (it.plain == "desde mi cuenta" || it.plain == "a mi cuenta" ||
+                        it.plain == "origen de los fondos" || it.plain == "motivo de la compra" ||
+                        it.plain.startsWith("monto a comprar") || it.plain == "datos de la compra")
+                } >= 2
+                if (!formReadable) { closeDrawer(p, nodes); return }
+                if (!drawerFalseLogged) {
+                    drawerFalseLogged = true
+                    BotLog.add(p, "Mercantil paso ${stepNumber(screen)}: el formulario se lee completo; ignoro la alarma de menú lateral (veo: ${drawerMarkers(nodes).joinToString(" · ") { it.text }}).")
+                }
+            } else drawerCloseTries = 0
         }
 
         when (screen) {
@@ -442,8 +504,12 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
                 status(p, "Mercantil: la sesión expiró. Inicia sesión otra vez y pulsa START.")
             }
             "saldo" -> {
-                p.edit().putBoolean("automation_active", false).apply()
-                status(p, "Mercantil: saldo insuficiente. Bot detenido; revisa el monto.")
+                val cuenta = nodes.firstOrNull {
+                    onScreen(it.rect) && (it.plain.contains("corriente") || it.plain.contains("ahorro")) &&
+                        (it.text.contains("••••") || it.text.contains("****"))
+                }?.text?.replace(Regex("\\s+"), " ") ?: "la cuenta de origen"
+                val monto = targetAmount(p)?.let { "${formatEs(it)} USD" } ?: "el monto"
+                blockAndPause(p, "Mercantil paso ${if (lastFormStep > 0) lastFormStep else 2}: «El monto a comprar es mayor al saldo disponible» en $cuenta con $monto. Bot detenido sin tocar Continuar ni el menú. Recarga saldo, cambia Desde mi cuenta o baja el monto y pulsa START.")
             }
             "paso4" -> paso4(p, nodes, all)
             "paso3" -> pressAdvance(p, nodes, 3, "Aceptar", "Mercantil paso 3: Verifica tu operación → Aceptar.")
@@ -482,6 +548,13 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         return now - errorSeenAt > 2500L
     }
 
+    /** Aviso rojo de Mercantil en el paso 2: el monto supera el saldo de «Desde mi cuenta». */
+    private fun saldoError(nodes: List<N>): Boolean =
+        nodes.any {
+            onScreen(it.rect) && (it.plain.contains("mayor al saldo disponible") ||
+                it.plain.contains("monto a comprar es mayor al saldo"))
+        }
+
     /** Paso actual por el indicador "N de 4" o por el título exacto (no por "Siguiente paso: …"). */
     private fun stepIs(nodes: List<N>, n: Int, title: String): Boolean =
         nodes.any { it.plain == "$n de 4" || it.plain.startsWith("$n de 4 ") } ||
@@ -498,6 +571,15 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         val now = System.currentTimeMillis()
         if (now < navCooldownUntil) {
             status(p, "Mercantil: la página está cambiando; espero sin abrir el menú (${(navCooldownUntil - now) / 1000 + 1} s).")
+            return
+        }
+        if (now < returnGraceUntil) {
+            status(p, "Mercantil: volviste a Chrome; espero que la página se asiente (${(returnGraceUntil - now) / 1000 + 1} s).")
+            return
+        }
+        // Estaba en el formulario hace nada: un parpadeo de la página no es motivo para ir al menú.
+        if (lastFormStep >= 2 && now - lastFormSeenAt < 6000L) {
+            status(p, "Mercantil: el paso $lastFormStep de 4 dejó de leerse un momento; espero sin abrir el menú.")
             return
         }
         if (nodes.any { it.plain == "contrasena" || it.plain.startsWith("ingresa tu contrasena") }) {
@@ -523,6 +605,19 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         val mercado = nodes.firstOrNull { it.plain == "mercado de divisas" && onScreen(it.rect) }
         if (mercado != null) {
             if (canAct("nav:mercado", 900L)) { click(mercado.node); status(p, "Mercantil: menú → Mercado de divisas.") }
+            return
+        }
+        // Menú ya abierto pero sin Mercado de divisas a la vista: desplazar el menú,
+        // nunca tocar a ciegas (ese toque caía en «Préstame / CrediFácil»).
+        val abiertos = drawerMarkers(nodes)
+        if (abiertos.size >= 2) {
+            if (canAct("nav:scroll", 1500L)) {
+                var c: AccessibilityNodeInfo? = abiertos.first().node
+                var d = 0
+                while (c != null && d < 10 && !c.isScrollable) { c = c.parent; d++ }
+                c?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                status(p, "Mercantil: menú abierto; busco Mercado de divisas sin tocar otras opciones.")
+            }
             return
         }
         if (!canAct("nav:menu", 1500L)) return
@@ -652,6 +747,11 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         val motivo = p.getString(K_MOTIVO, "").orEmpty()
         if (origen.isBlank() || motivo.isBlank()) {
             status(p, "Mercantil: elige Origen de los fondos y Motivo en la app del bot.")
+            return
+        }
+        // Error bloqueante visible: no rellenar ni tocar Continuar.
+        if (saldoError(nodes)) {
+            blockAndPause(p, "Mercantil paso 2: «El monto a comprar es mayor al saldo disponible». No relleno A mi cuenta/Origen/Motivo. Bot detenido.")
             return
         }
         val labels = listOf("desde mi cuenta", "a mi cuenta", "origen de los fondos", "motivo de la compra")
