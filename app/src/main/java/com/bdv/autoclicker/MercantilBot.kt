@@ -290,6 +290,21 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         } catch (_: Exception) { null }
     }
 
+    /** Dirección de la barra de Chrome (null si está oculta al desplazar). */
+    private fun pageUrl(root: AccessibilityNodeInfo): String? {
+        fun walk(n: AccessibilityNodeInfo?, depth: Int): String? {
+            if (n == null || depth > 30) return null
+            if (n.className?.toString() == "android.webkit.WebView") return null
+            val id = n.viewIdResourceName.orEmpty()
+            if (id.endsWith(":id/url_bar") || id.endsWith(":id/location_bar_status") || id.endsWith(":id/url")) {
+                n.text?.toString()?.takeIf { it.isNotBlank() }?.let { return it }
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)?.let { return it }
+            return null
+        }
+        return try { walk(root, 0) } catch (_: Exception) { null }
+    }
+
     private fun findWebView(n: AccessibilityNodeInfo?, depth: Int = 0): AccessibilityNodeInfo? =
         findWebViews(n).firstOrNull()
 
@@ -393,6 +408,13 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             returnGraceUntil = System.currentTimeMillis() + 2500L
             lastActionAt = System.currentTimeMillis()
         }
+        // Solo actuar en la página de Mercantil: con otra pestaña (p. ej. lovable.dev) no se toca
+        // nada, porque sus textos («saldo insuficiente»…) engañaban al bot.
+        val url = pageUrl(root)
+        if (url != null && !plain(url).contains("mercantilbanco")) {
+            status(p, "Mercantil: la pestaña de Chrome no es Mercantil (${url.take(40)}). No toco nada; vuelve a la pestaña del banco.")
+            return
+        }
         val webs = findWebViews(root)
         val nodes = mutableListOf<N>()
         val all = mutableListOf<AccessibilityNodeInfo>()
@@ -405,6 +427,10 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         }
         val joined = nodes.joinToString(" | ") { it.plain }
         fun has(s: String) = joined.contains(s)
+        if (url == null && lastFormStep == 0 && !joined.contains("mercantil")) {
+            status(p, "Mercantil: no confirmo que la pestaña sea Mercantil; espero sin tocar nada.")
+            return
+        }
 
         // Indicador "N de 4" del círculo (puede venir como "1 de 4", "1de4" o partido).
         val indicador = Regex("""(?:^|[^0-9])([1-4]) ?de ?4(?:[^0-9]|$)""").find(joined)?.groupValues?.get(1)?.toIntOrNull()
@@ -417,7 +443,9 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             indicador == 4 || stepIs(nodes, 4, "declaracion jurada") || has("acepto la declaracion jurada") -> "paso4"
             indicador == 3 || stepIs(nodes, 3, "verifica tu operacion") || has("para ejecutar la operacion, valida") -> "paso3"
             indicador == 2 || stepIs(nodes, 2, "completa los datos") ||
-                (has("desde mi cuenta") && has("origen de los fondos")) -> "paso2"
+                (has("desde mi cuenta") && has("origen de los fondos")) ||
+                nodes.count { onScreen(it.rect) && (it.plain == "desde mi cuenta" || it.plain == "a mi cuenta" ||
+                    it.plain == "origen de los fondos" || it.plain == "motivo de la compra") } >= 2 -> "paso2"
             indicador == 1 || stepIs(nodes, 1, "ingresa el monto a comprar") || has("ingresa el monto a comprar") ||
                 has("tipo de moneda") || has("monto a comprar (usd)") -> "paso1"
             else -> "otro"
@@ -447,9 +475,12 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             if (newScreen != "error") errorFirstAt = 0L
         }
 
-        // Guardia del menú lateral: con el menú abierto no se toca el formulario.
-        if (stepNumber(screen) > 0 || screen == "error") {
-            lastFormSeenAt = System.currentTimeMillis()
+        // Guardia del menú lateral DESACTIVADA (24-dic K): Mercantil deja las opciones del
+        // menú (Tpago, Préstame / CrediFácil, Mercado de divisas…) en la página aunque el menú
+        // esté cerrado, y Chrome las reporta como visibles. Eso causaba la falsa alarma y los
+        // toques para «cerrarlo». En los pasos del formulario se ignoran esas opciones (formNodes).
+        if (stepNumber(screen) > 0 || screen == "error") lastFormSeenAt = System.currentTimeMillis()
+        if (false) {
             if (drawerOpen(nodes)) {
                 if (drawerCloseTries < 4) { closeDrawer(p, nodes); return }
                 // Tras 4 intentos: si los campos del formulario se leen, era falsa alarma; sigo.
@@ -511,10 +542,10 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
                 val monto = targetAmount(p)?.let { "${formatEs(it)} USD" } ?: "el monto"
                 blockAndPause(p, "Mercantil paso ${if (lastFormStep > 0) lastFormStep else 2}: «El monto a comprar es mayor al saldo disponible» en $cuenta con $monto. Bot detenido sin tocar Continuar ni el menú. Recarga saldo, cambia Desde mi cuenta o baja el monto y pulsa START.")
             }
-            "paso4" -> paso4(p, nodes, all)
-            "paso3" -> pressAdvance(p, nodes, 3, "Aceptar", "Mercantil paso 3: Verifica tu operación → Aceptar.")
-            "paso2" -> paso2(p, nodes)
-            "paso1" -> paso1(p, nodes, all)
+            "paso4" -> paso4(p, formNodes(nodes), all)
+            "paso3" -> pressAdvance(p, formNodes(nodes), 3, "Aceptar", "Mercantil paso 3: Verifica tu operación → Aceptar.")
+            "paso2" -> paso2(p, formNodes(nodes))
+            "paso1" -> paso1(p, formNodes(nodes), all)
             else -> {
                 // Si no reconozco la pantalla por más de 3 s, dejo en el registro
                 // los textos que veo para poder corregirlo.
@@ -547,6 +578,17 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         if (errorSeenAt == 0L) errorSeenAt = now
         return now - errorSeenAt > 2500L
     }
+
+    /** Textos del menú lateral y de la cabecera de Mercantil: nunca se tocan desde el formulario. */
+    private val menuWords = setOf(
+        "tpago", "prestame / credifacil", "prestame", "credifacil", "mercado de divisas", "compra de divisas",
+        "venta de divisas", "envio de fondos", "resumen financiero", "consultas", "transferencias", "recargas",
+        "pagos", "solicitudes y gestiones", "configuracion", "cerrar sesion", "buscar", "menu alternar",
+        "menu", "messages", "logo mercantil central"
+    )
+
+    /** Nodos del formulario sin las opciones del menú (aunque Chrome las dé por visibles). */
+    private fun formNodes(nodes: List<N>): List<N> = nodes.filter { it.plain !in menuWords }
 
     /** Aviso rojo de Mercantil en el paso 2: el monto supera el saldo de «Desde mi cuenta». */
     private fun saldoError(nodes: List<N>): Boolean =
