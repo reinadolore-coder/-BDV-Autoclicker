@@ -943,17 +943,21 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         if (pf != null) {
             val field = valueOf(pf) ?: labelNodes[pf]
             val valueRects = labels.mapNotNull { valueOf(it)?.rect }
-            val opts = nodes.filter { n -> optionMatches(pf, n) && tappable(n.rect) &&
-                valueRects.none { it == n.rect || Rect.intersects(it, n.rect) } }
-            val opt = if (field == null) opts.firstOrNull()
-                else opts.minByOrNull { kotlin.math.abs(it.rect.centerY() - field.rect.centerY()) }
-            // Las listas de cuentas (A mi cuenta / Desde mi cuenta) NO tienen casilla «Buscar...»:
-            // con la versión M el bot abría la lista y nunca tocaba ••••3126. Se acepta la lista
-            // si la opción visible está pegada a la casilla (debajo o encima, a menos de 320 dp).
-            val accountList = (pf == "a mi cuenta" || pf == "desde mi cuenta") && opt != null && field != null &&
+            // Con la lista abierta, las opciones son las filas que están DEBAJO de su «Buscar...»
+            // (la lista tapa Origen/Motivo; antes el bot creía que la fila ••••3126 era la casilla
+            // de Origen y la descartaba, por eso nunca la tocaba).
+            val sb = if (field == null) searchBoxes.firstOrNull()
+                else searchBoxes.minByOrNull { kotlin.math.abs(it.rect.top - field.rect.bottom) }
+            val ownValue = valueOf(pf)?.rect
+            val opts = if (sb != null) nodes.filter { n -> optionMatches(pf, n) && tappable(n.rect) &&
+                    n.rect.top >= sb.rect.bottom - dp(6) && n.rect.top <= sb.rect.bottom + dp(420) }
+                else nodes.filter { n -> optionMatches(pf, n) && tappable(n.rect) &&
+                    (ownValue == null || !Rect.intersects(ownValue, n.rect)) }
+            val opt = opts.minByOrNull { it.rect.top }
+            val accountList = sb == null && (pf == "a mi cuenta" || pf == "desde mi cuenta") && opt != null && field != null &&
                 now - pendingFieldAt > 400L &&
                 kotlin.math.abs(opt.rect.centerY() - field.rect.centerY()) >= dp(12)
-            if (opt != null && (listOpen || accountList)) {
+            if (opt != null && (sb != null || accountList)) {
                 if (canAct("p2:opt:$pf", 600L)) {
                     // 1.ª vez: dedo sobre la fila. 2.ª y 3.ª: clic accesible sobre la opción
                     // (así la elegía la versión K), y si falla, el dedo.

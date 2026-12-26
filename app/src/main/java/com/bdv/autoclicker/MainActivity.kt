@@ -35,6 +35,8 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 class MainActivity : Activity() {
+    private companion object { const val MERCANTIL_LOGIN_URL = "https://www30.mercantilbanco.com/" }
+
     private lateinit var amount: EditText
     private lateinit var commissionCheckBox: CheckBox
     private lateinit var bcvRate: EditText
@@ -712,7 +714,7 @@ class MainActivity : Activity() {
         pasos.addView(text(
             "1. Llena monto, cuenta, origen, motivo y hora.\n" +
             "2. Toca INICIAR MERCANTIL: se abre Chrome.\n" +
-            "3. Inicia sesión en Mercantil y toca START.\n" +
+            "3. Escribe usuario y clave en Mercantil y toca START.\n" +
             "4. El bot va a Compra de divisas, deja listo el paso 1 y a la hora exacta hace los 4 pasos.\n" +
             "5. Si sale \"Algo ha salido mal\", toca Regresar y repite. Se detiene con \"compra fue exitosa\".",
             14f, Color.WHITE, false
@@ -743,16 +745,23 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             return
         }
-        val chrome = packageManager.getLaunchIntentForPackage("com.android.chrome")
+        // Abre directamente Mercantil en Línea Personas en Chrome (pantalla de usuario y clave).
+        // Tú escribes usuario y clave; el bot no los toca. Luego tocas START.
+        val url = android.net.Uri.parse(MERCANTIL_LOGIN_URL)
+        val enChrome = Intent(Intent.ACTION_VIEW, url).apply {
+            setPackage("com.android.chrome")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra("com.android.browser.application_id", "com.android.chrome")
+        }
         try {
-            if (chrome != null) {
-                chrome.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivity(chrome)
-            } else {
-                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.mercantilbanco.com")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
+            startActivity(enChrome)
+            android.widget.Toast.makeText(this, "Abriendo Mercantil. Escribe tu usuario y clave, y toca START.", android.widget.Toast.LENGTH_LONG).show()
         } catch (_: Exception) {
-            android.widget.Toast.makeText(this, "Abre Chrome y entra a Mercantil.", android.widget.Toast.LENGTH_LONG).show()
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {
+                android.widget.Toast.makeText(this, "No pude abrir Mercantil. Abre Chrome y entra a www30.mercantilbanco.com.", android.widget.Toast.LENGTH_LONG).show()
+            }
         }
     }
 
