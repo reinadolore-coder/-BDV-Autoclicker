@@ -868,7 +868,15 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         BotLog.add(p, "Mercantil paso 1, veo: $muestra")
     }
 
-    private fun paso2(p: SharedPreferences, nodes: List<N>) {
+    /** Mercantil deja copias de los otros pasos a la izquierda/derecha de la pantalla
+     *  (misma altura, otra X). Solo vale lo que está en la franja horizontal visible. */
+    private fun inViewX(r: Rect): Boolean {
+        val w = svc.resources.displayMetrics.widthPixels
+        return r.width() > 0 && r.height() > 0 && r.left >= -dp(8) && r.right <= w + dp(8)
+    }
+
+    private fun paso2(p: SharedPreferences, nodesAll: List<N>) {
+        val nodes = nodesAll.filter { inViewX(it.rect) }
         val account = p.getString(K_ACCOUNT, INTERVENCION_ACCOUNT).orEmpty()
         val other = if (account == CASH_ACCOUNT) INTERVENCION_ACCOUNT else CASH_ACCOUNT
         val origen = p.getString(K_ORIGEN, "").orEmpty()
@@ -944,10 +952,13 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             // si la opción visible está pegada a la casilla (debajo o encima, a menos de 320 dp).
             val accountList = (pf == "a mi cuenta" || pf == "desde mi cuenta") && opt != null && field != null &&
                 now - pendingFieldAt > 400L &&
-                kotlin.math.abs(opt.rect.centerY() - field.rect.centerY()) in dp(12)..dp(320)
+                kotlin.math.abs(opt.rect.centerY() - field.rect.centerY()) >= dp(12)
             if (opt != null && (listOpen || accountList)) {
                 if (canAct("p2:opt:$pf", 600L)) {
-                    tap(opt.rect.exactCenterX(), opt.rect.exactCenterY())
+                    // 1.ª vez: dedo sobre la fila. 2.ª y 3.ª: clic accesible sobre la opción
+                    // (así la elegía la versión K), y si falla, el dedo.
+                    if ((p2Opens[pf] ?: 0) >= 2) { if (!click(opt.node)) tap(opt.rect.exactCenterX(), opt.rect.exactCenterY()) }
+                    else tap(opt.rect.exactCenterX(), opt.rect.exactCenterY())
                     p2Chosen.add(pf)
                     status(p, "Mercantil paso 2: ${nice(pf)} → ${opt.text}. Compruebo que la casilla lo muestre.")
                     pendingField = null
@@ -956,6 +967,12 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
                 return
             }
             if (now - pendingFieldAt < 2000L) return
+            // No apareció la opción: dejar en el registro qué cuentas se ven, para el diagnóstico.
+            if (pf == "a mi cuenta" || pf == "desde mi cuenta") {
+                val vistas = nodesAll.filter { it.plain.contains("••••") || it.plain.contains("****") }
+                    .take(8).joinToString(" · ") { "${it.text.take(40)}@${it.rect.left},${it.rect.top}${if (inViewX(it.rect)) "" else "(oculta)"}" }
+                BotLog.add(p, "Mercantil paso 2: abrí ${nice(pf)} pero no veo la fila ••••$account. Cuentas leídas: ${vistas.ifBlank { "ninguna" }}")
+            }
             pendingField = null
         }
         // 2) Dar tiempo a que la casilla muestre lo elegido.
@@ -1010,6 +1027,13 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             return
         }
         if (destError) { status(p, "Mercantil paso 2: la web pide la cuenta destino; no toco Continuar."); return }
+        // Antes de Continuar: la página debe llevar >1,5 s quieta en el paso 2 y cada valor debe
+        // leerse en pantalla (no en una copia oculta). Si alguno está fuera de vista, bajo a verlo.
+        if (now - screenSince < 1500L) return
+        for (l in labels) {
+            val v = valueOf(l) ?: return
+            if (!tappable(v.rect)) { bringIntoView(p, v, nice(l)); return }
+        }
         if (!pressAdvance(p, nodes, 2, "Continuar", "Mercantil paso 2: verificados Desde ${valueOf("desde mi cuenta")?.text ?: ""} · A mi cuenta ••••$account · Origen $origen · Motivo $motivo → Continuar.")) {
             if (button(nodes, "Continuar") == null && now - p2DiagAt > 5000L) {
                 p2DiagAt = now
@@ -1029,7 +1053,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         val motivo = plain(p.getString(K_MOTIVO, "").orEmpty())
         val target = targetAmount(p)
         // Textos de la página en orden (incluye los que están más abajo, fuera de la vista).
-        val seq = all.mapNotNull { n ->
+        val seq = all.filter { n -> val r = Rect(); n.getBoundsInScreen(r); inViewX(r) }.mapNotNull { n ->
             (n.text?.toString()?.takeIf { it.isNotBlank() } ?: n.contentDescription?.toString()?.takeIf { it.isNotBlank() })
                 ?.let { plain(it) }
         }.filter { it !in menuWords }
