@@ -935,10 +935,17 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         if (pf != null) {
             val field = valueOf(pf) ?: labelNodes[pf]
             val valueRects = labels.mapNotNull { valueOf(it)?.rect }
-            val opts = nodes.filter { n -> optionMatches(pf, n) && tappable(n.rect) && valueRects.none { it == n.rect } }
+            val opts = nodes.filter { n -> optionMatches(pf, n) && tappable(n.rect) &&
+                valueRects.none { it == n.rect || Rect.intersects(it, n.rect) } }
             val opt = if (field == null) opts.firstOrNull()
                 else opts.minByOrNull { kotlin.math.abs(it.rect.centerY() - field.rect.centerY()) }
-            if (opt != null && listOpen) {
+            // Las listas de cuentas (A mi cuenta / Desde mi cuenta) NO tienen casilla «Buscar...»:
+            // con la versión M el bot abría la lista y nunca tocaba ••••3126. Se acepta la lista
+            // si la opción visible está pegada a la casilla (debajo o encima, a menos de 320 dp).
+            val accountList = (pf == "a mi cuenta" || pf == "desde mi cuenta") && opt != null && field != null &&
+                now - pendingFieldAt > 400L &&
+                kotlin.math.abs(opt.rect.centerY() - field.rect.centerY()) in dp(12)..dp(320)
+            if (opt != null && (listOpen || accountList)) {
                 if (canAct("p2:opt:$pf", 600L)) {
                     tap(opt.rect.exactCenterX(), opt.rect.exactCenterY())
                     p2Chosen.add(pf)
