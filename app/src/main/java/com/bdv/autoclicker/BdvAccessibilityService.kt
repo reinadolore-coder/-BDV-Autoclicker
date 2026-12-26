@@ -392,7 +392,7 @@ class BdvAccessibilityService : AccessibilityService() {
             .putBoolean("automation_active", activate)
             .putString(
                 "last_service_status",
-                if (activate) "Mercantil: START pulsado (versión 26-dic L, pasos por pantalla y bajada automática). Leyendo la página."
+                if (activate) "Mercantil: START pulsado (versión 26-dic M, listas verificadas, resumen revisado antes de Aceptar). Leyendo la página."
                 else "Mercantil: bot pausado desde el botón flotante."
             ).apply()
         updateFloatingButton()
@@ -577,6 +577,11 @@ class BdvAccessibilityService : AccessibilityService() {
         val usd = prefs.getString("visible_balance_usd", null)?.takeIf { it.isNotBlank() }
         val fundsBlock = prefs.getString("funds_block", null)
         val formBlock = prefs.getString("form_block", null)
+        // En Mercantil no se muestra el saldo de BDV (confundía): solo el registro.
+        if (MercantilBot.isMercantilMode(prefs)) {
+            tv.text = body + if (overlayPassThrough) "" else "\n(toca = ocultar · arrastra = mover)"
+            return
+        }
         val header = when {
             fundsBlock != null -> fundsBlock
             formBlock != null -> formBlock

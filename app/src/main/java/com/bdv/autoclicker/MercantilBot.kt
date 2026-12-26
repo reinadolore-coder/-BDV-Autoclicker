@@ -138,6 +138,15 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
     private var returnGraceUntil = 0L
     /** Última vez que se vio un paso del formulario (para no rebotar al menú por un parpadeo). */
     private var lastFormSeenAt = 0L
+    /** Zona segura para toques: debajo de la cabecera azul de Mercantil (☰ · TM) y del registro. */
+    private var safeTop = 0
+    /** Paso 2: tras elegir una opción, esperar a que la casilla la muestre antes de seguir. */
+    private var p2VerifyUntil = 0L
+    /** Paso 2: lista desplegable abierta sin que el bot la espere: desde cuándo. */
+    private var strayListSince = 0L
+    /** Paso 3: veces que se volvió al paso 2 porque el resumen no coincidía. */
+    private var p3Regresos = 0
+    private var p3CheckLogged = ""
 
     private fun prefs() = svc.getSharedPreferences("bdv_state", Context.MODE_PRIVATE)
 
@@ -155,6 +164,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         navCooldownUntil = 0L; errorFirstAt = 0L; errorStreak = 0
         drawerCloseAt = 0L; drawerCloseTries = 0; amountVerified = false; amountDirtyLogged = false
         drawerFalseLogged = false; awaySince = 0L; returnGraceUntil = 0L; lastFormSeenAt = 0L
+        p2VerifyUntil = 0L; strayListSince = 0L; p3Regresos = 0; p3CheckLogged = ""
     }
 
     private fun stepNumber(sc: String): Int = when (sc) {
@@ -357,15 +367,30 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         return r.width() > 0 && r.height() > 0 && r.centerY() in dp(60)..(dm.heightPixels - dp(40)) && r.centerX() in 0..dm.widthPixels
     }
 
+    /** Se puede tocar con el dedo sin caer en la cabecera (☰, TM = perfil) ni en la barra inferior. */
+    private fun tappable(r: Rect): Boolean {
+        val dm = svc.resources.displayMetrics
+        val top = maxOf(safeTop, dp(160))
+        return r.width() > 0 && r.height() > 0 && r.centerY() in top..(dm.heightPixels - dp(56)) &&
+            r.centerX() in dp(4)..(dm.widthPixels - dp(4))
+    }
+
     private fun click(n: AccessibilityNodeInfo): Boolean {
+        val r = Rect(); n.getBoundsInScreen(r)
         var c: AccessibilityNodeInfo? = n
         var d = 0
         while (c != null && d < 6) {
-            if (c.isClickable && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+            if (c.isClickable) {
+                // Solo un contenedor ajustado al elemento: un clic sobre un bloque grande
+                // caía en otro sitio (perfil TM, menú, otra lista).
+                val cr = Rect(); c.getBoundsInScreen(cr)
+                val compact = cr.height() <= maxOf(r.height() * 3, dp(96))
+                if (compact && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+                break
+            }
             c = c.parent; d++
         }
-        val r = Rect(); n.getBoundsInScreen(r)
-        if (onScreen(r)) return tap(r.exactCenterX(), r.exactCenterY())
+        if (tappable(r)) return tap(r.exactCenterX(), r.exactCenterY())
         n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
         return false
     }
@@ -392,13 +417,13 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
      * que mover la barra). Devuelve true si ya está a la vista y se puede tocar.
      */
     private fun bringIntoView(p: SharedPreferences, n: N, que: String): Boolean {
-        if (onScreen(n.rect)) { scrollTries = 0; return true }
+        if (tappable(n.rect)) { scrollTries = 0; return true }
         val now = System.currentTimeMillis()
         if (now - scrollAt < 450L) return false
         scrollAt = now
         scrollTries++
         val dm = svc.resources.displayMetrics
-        val abajo = n.rect.height() == 0 || n.rect.centerY() > dm.heightPixels / 2
+        val abajo = n.rect.height() == 0 || n.rect.centerY() > maxOf(safeTop, dp(160))
         // 1) Pedir a Chrome que muestre el elemento.
         n.node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
         // 2) Desde el segundo intento, desplazar el contenedor o deslizar el dedo.
@@ -458,6 +483,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         for (w in webs) collect(w, nodes, all)
         if (nodes.size < 3) { nodes.clear(); all.clear(); collect(root, nodes, all) }
         val web = webs.firstOrNull { val r = Rect(); it.getBoundsInScreen(r); r.height() > 0 } ?: root
+        run { val wr = Rect(); web.getBoundsInScreen(wr); safeTop = wr.top + dp(76) }
         if (nodes.isEmpty()) {
             status(p, "Mercantil: Chrome todavía no deja leer la página. Esperando…")
             return
@@ -509,7 +535,12 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             screen = newScreen
             screenSince = System.currentTimeMillis()
             pendingField = null
-            p2Chosen.clear(); p2Opens.clear()
+            // Los contadores del paso 2 NO se borran por un parpadeo de la página
+            // (antes eso permitía abrir A mi cuenta 10 veces). Solo al volver al paso 1 o pasar al 3.
+            val nn = stepNumber(newScreen)
+            if (nn == 1 || nn >= 3) { p2Chosen.clear(); p2Opens.clear(); p2VerifyUntil = 0L }
+            if (nn == 2 || nn == 1) p3CheckLogged = ""
+            strayListSince = 0L
             amountAttempt = 0
             amountSetAt = 0L
             amountVerified = false
@@ -597,7 +628,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
                 blockAndPause(p, "Mercantil paso ${if (lastFormStep > 0) lastFormStep else 2}: «El monto a comprar es mayor al saldo disponible» en $cuenta con $monto. Bot detenido sin tocar Continuar ni el menú. Recarga saldo, cambia Desde mi cuenta o baja el monto y pulsa START.")
             }
             "paso4" -> paso4(p, formNodes(nodes), all)
-            "paso3" -> pressAdvance(p, formNodes(nodes), 3, "Aceptar", "Mercantil paso 3: Verifica tu operación → Aceptar.")
+            "paso3" -> paso3(p, formNodes(nodes), all)
             "paso2" -> paso2(p, formNodes(nodes))
             "paso1" -> paso1(p, formNodes(nodes), all)
             else -> {
@@ -851,13 +882,17 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             blockAndPause(p, "Mercantil paso 2: «El monto a comprar es mayor al saldo disponible». No relleno A mi cuenta/Origen/Motivo. Bot detenido.")
             return
         }
+        val now = System.currentTimeMillis()
         val labels = listOf("desde mi cuenta", "a mi cuenta", "origen de los fondos", "motivo de la compra")
-        // Se prefiere el rótulo visible en pantalla; Chrome puede repetir el texto en otras capas.
         val labelNodes = labels.associateWith { l ->
             val m = nodes.filter { it.plain == l }
             m.firstOrNull { onScreen(it.rect) } ?: m.firstOrNull()
         }
         val labelTops = labelNodes.values.filterNotNull().map { it.rect.top }.sorted()
+
+        // Lista desplegable abierta: se reconoce por su casilla «Buscar...» visible.
+        val searchBoxes = nodes.filter { onScreen(it.rect) && (it.plain == "buscar..." || it.plain == "buscar") }
+        val listOpen = searchBoxes.isNotEmpty()
 
         /** Textos que hay entre este rótulo y el siguiente (la casilla del campo). */
         fun band(l: String): List<N> {
@@ -869,83 +904,180 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
                     it.rect.centerY() > lab.rect.bottom - dp(2) && it.rect.top < bottom
             }
         }
-        fun valueOf(l: String): N? = band(l).filter { !it.plain.startsWith("bs.") && !it.plain.startsWith("usd.") }
+        fun valueOf(l: String): N? = band(l).filter { !it.plain.startsWith("bs.") && !it.plain.startsWith("usd.") && !it.plain.startsWith("usd ") }
             .minByOrNull { it.rect.top }
 
         fun valueOk(l: String, v: String): Boolean = when (l) {
-            "desde mi cuenta" -> v.contains("corriente") || v.contains("ahorro") || v.contains("••••") || v.contains("****")
+            "desde mi cuenta" -> v.contains("corriente") || v.contains("ahorro")
             "a mi cuenta" -> v.contains(account) && !v.contains(other)
-            "origen de los fondos" -> v.contains(plain(origen))
-            else -> v.contains(plain(motivo))
+            "origen de los fondos" -> v == plain(origen) || v.startsWith(plain(origen))
+            else -> v == plain(motivo) || v.startsWith(plain(motivo))
         }
-        // «Selecciona la cuenta destino.»: la web dice que A mi cuenta quedó vacía.
         val destError = nodes.any { onScreen(it.rect) && it.plain.contains("selecciona la cuenta destino") }
-        if (destError) p2Chosen.remove("a mi cuenta")
+        /** Correcto solo si la casilla MUESTRA el valor configurado (nada de «ya lo elegí»). */
         fun done(l: String): Boolean {
-            // Solo cuenta el valor que muestra la casilla (el primero bajo el rótulo). Las
-            // opciones de la lista existen ocultas en la página y antes engañaban al bot.
             val v = valueOf(l)?.plain.orEmpty()
             if (v.isEmpty() || v.startsWith("selecciona")) return false
-            if (l == "a mi cuenta") return !destError && valueOk(l, v)
-            if (valueOk(l, v)) return true
-            // Ya lo elegí en esta pantalla, o lo abrí 3 veces: no insistir (evita el bucle).
-            return l in p2Chosen || (p2Opens[l] ?: 0) >= 3
+            if (l == "a mi cuenta" && destError) return false
+            return valueOk(l, v)
         }
-
         fun optionMatches(l: String, n: N): Boolean = when (l) {
             "desde mi cuenta" -> n.plain.contains("corriente")
-            "a mi cuenta" -> n.plain.contains(account)
+            "a mi cuenta" -> n.plain.contains(account) && !n.plain.contains(other)
             "origen de los fondos" -> n.plain == plain(origen)
             else -> n.plain == plain(motivo)
         }
+        fun nice(l: String) = l.replaceFirstChar { it.uppercase() }
 
+        // 1) Acabo de abrir un campo: elegir la opción en SU lista (la más cercana a la casilla),
+        //    tocando la fila visible con el dedo. Nunca una opción oculta de otra lista.
         val pf = pendingField
         if (pf != null) {
+            val field = valueOf(pf) ?: labelNodes[pf]
             val valueRects = labels.mapNotNull { valueOf(it)?.rect }
-            val opt = nodes.firstOrNull { n -> optionMatches(pf, n) && valueRects.none { it == n.rect } }
-            if (opt != null) {
-                if (canAct("p2:opt:$pf", 500L)) {
-                    click(opt.node)
+            val opts = nodes.filter { n -> optionMatches(pf, n) && tappable(n.rect) && valueRects.none { it == n.rect } }
+            val opt = if (field == null) opts.firstOrNull()
+                else opts.minByOrNull { kotlin.math.abs(it.rect.centerY() - field.rect.centerY()) }
+            if (opt != null && listOpen) {
+                if (canAct("p2:opt:$pf", 600L)) {
+                    tap(opt.rect.exactCenterX(), opt.rect.exactCenterY())
                     p2Chosen.add(pf)
-                    status(p, "Mercantil paso 2: ${pf.replaceFirstChar { it.uppercase() }} → ${opt.text}.")
+                    status(p, "Mercantil paso 2: ${nice(pf)} → ${opt.text}. Compruebo que la casilla lo muestre.")
                     pendingField = null
+                    p2VerifyUntil = now + 1300L
                 }
                 return
             }
-            if (System.currentTimeMillis() - pendingFieldAt < 1800L) return
+            if (now - pendingFieldAt < 2000L) return
             pendingField = null
         }
+        // 2) Dar tiempo a que la casilla muestre lo elegido.
+        if (now < p2VerifyUntil) return
 
+        // 3) Hay una lista abierta que el bot no espera (p. ej. dos listas una sobre otra):
+        //    cerrarla tocando un texto neutro, nunca abrir otro campo encima.
+        if (listOpen) {
+            if (strayListSince == 0L) strayListSince = now
+            if (now - strayListSince < 1200L) return
+            if (canAct("p2:closelist", 1500L)) {
+                val neutral = nodes.firstOrNull { tappable(it.rect) && it.plain == "datos de la compra" }
+                    ?: nodes.firstOrNull { tappable(it.rect) && it.plain.startsWith("selecciona el tipo de moneda") }
+                if (neutral != null) tap(dp(10).toFloat(), neutral.rect.exactCenterY())
+                else {
+                    val dm = svc.resources.displayMetrics
+                    tap(dp(6).toFloat(), (dm.heightPixels * 0.55f))
+                }
+                status(p, "Mercantil paso 2: había una lista abierta de más; la cierro antes de seguir.")
+            }
+            return
+        }
+        strayListSince = 0L
+
+        // 4) Campo por campo, en orden. Cada campo se abre como máximo 3 veces.
         for (l in labels) {
             if (done(l)) continue
-            if (l == "a mi cuenta" && (p2Opens[l] ?: 0) >= 3 && System.currentTimeMillis() - pendingFieldAt > 2500L) {
+            val opens = p2Opens[l] ?: 0
+            if (opens >= 3) {
                 val visto = band(l).joinToString(" · ") { it.text }.ifBlank { "vacío" }
-                blockAndPause(p, "Mercantil paso 2 bloqueado: A mi cuenta no muestra ••••$account tras 3 intentos (veo «$visto»${if (destError) "; la web dice «Selecciona la cuenta destino»" else ""}).")
+                val quiero = when (l) { "a mi cuenta" -> "••••$account"; "origen de los fondos" -> origen; "motivo de la compra" -> motivo; else -> "Cuenta Corriente" }
+                blockAndPause(p, "Mercantil paso 2 bloqueado: ${nice(l)} no muestra «$quiero» tras 3 intentos (veo «$visto»${if (l == "a mi cuenta" && destError) "; la web dice «Selecciona la cuenta destino»" else ""}). No toco Continuar.")
                 return
             }
             val target = valueOf(l) ?: labelNodes[l] ?: continue
-            if (!bringIntoView(p, target, l.replaceFirstChar { it.uppercase() })) return
-            if (canAct("p2:open:$l", 900L)) {
-                val ok = click(target.node)
-                if (!ok && valueOf(l) == null) {
-                    val r = labelNodes[l]!!.rect
-                    tap(r.exactCenterX(), (r.bottom + dp(18)).toFloat())
+            if (!bringIntoView(p, target, nice(l))) return
+            if (canAct("p2:open:$l", 1200L)) {
+                val r = (valueOf(l) ?: target).rect
+                // Abrir con el dedo sobre la casilla (zona segura); el clic accesible a veces
+                // abría la lista de otro campo.
+                if (valueOf(l) != null && tappable(r)) tap(r.exactCenterX(), r.exactCenterY())
+                else {
+                    val lr = labelNodes[l]!!.rect
+                    val y = (lr.bottom + dp(18)).toFloat()
+                    if (tappable(Rect(lr.left, y.toInt() - 2, lr.right, y.toInt() + 2))) tap(lr.exactCenterX(), y) else click(target.node)
                 }
-                p2Opens[l] = (p2Opens[l] ?: 0) + 1
+                p2Opens[l] = opens + 1
                 pendingField = l
-                pendingFieldAt = System.currentTimeMillis()
-                status(p, "Mercantil paso 2: abriendo ${l.replaceFirstChar { it.uppercase() }} (vez ${p2Opens[l]}).")
+                pendingFieldAt = now
+                status(p, "Mercantil paso 2: abriendo ${nice(l)} (vez ${opens + 1} de 3).")
             }
             return
         }
         if (destError) { status(p, "Mercantil paso 2: la web pide la cuenta destino; no toco Continuar."); return }
-        if (!pressAdvance(p, nodes, 2, "Continuar", "Mercantil paso 2: datos completos (A mi cuenta ••••$account verificada) → Continuar.")) {
-            val now = System.currentTimeMillis()
+        if (!pressAdvance(p, nodes, 2, "Continuar", "Mercantil paso 2: verificados Desde ${valueOf("desde mi cuenta")?.text ?: ""} · A mi cuenta ••••$account · Origen $origen · Motivo $motivo → Continuar.")) {
             if (button(nodes, "Continuar") == null && now - p2DiagAt > 5000L) {
                 p2DiagAt = now
                 status(p, "Mercantil paso 2: datos completos, pero no encuentro Continuar activo.")
             }
         }
+    }
+
+    /**
+     * Paso 3 (Verifica tu operación): antes de Aceptar —que ejecuta la compra— se lee el resumen.
+     * Si Monto, A mi cuenta, Origen o Motivo no son los configurados, NO se toca Aceptar:
+     * se vuelve con Regresar al paso 2 para corregir (máx. 2 veces) y luego se detiene.
+     */
+    private fun paso3(p: SharedPreferences, nodes: List<N>, all: List<AccessibilityNodeInfo>) {
+        val account = p.getString(K_ACCOUNT, INTERVENCION_ACCOUNT).orEmpty()
+        val origen = plain(p.getString(K_ORIGEN, "").orEmpty())
+        val motivo = plain(p.getString(K_MOTIVO, "").orEmpty())
+        val target = targetAmount(p)
+        // Textos de la página en orden (incluye los que están más abajo, fuera de la vista).
+        val seq = all.mapNotNull { n ->
+            (n.text?.toString()?.takeIf { it.isNotBlank() } ?: n.contentDescription?.toString()?.takeIf { it.isNotBlank() })
+                ?.let { plain(it) }
+        }.filter { it !in menuWords }
+        fun valuesAfter(label: String): List<String> {
+            val out = mutableListOf<String>()
+            for (i in seq.indices) if (seq[i] == label || seq[i].startsWith("$label ")) seq.getOrNull(i + 1)?.let { out.add(it) }
+            return out.filter { !it.startsWith("selecciona") && it != "buscar..." && it != "buscar" }
+        }
+        val problemas = mutableListOf<String>()
+        val faltan = mutableListOf<String>()
+        fun check(nombre: String, label: String, ok: (String) -> Boolean) {
+            val vs = valuesAfter(label)
+            if (vs.isEmpty()) { faltan.add(nombre); return }
+            // Mercantil guarda copias ocultas de los pasos: basta que una lectura coincida.
+            if (vs.none { ok(it) }) problemas.add("$nombre muestra «${vs.first()}»")
+        }
+        if (target != null) check("Monto", "monto a comprar (usd)") { v -> parseEs(v)?.let { kotlin.math.abs(it - target) < 0.005 } ?: true }
+        check("A mi cuenta", "a mi cuenta") { it.contains(account) }
+        if (origen.isNotBlank()) check("Origen", "origen de los fondos") { it == origen || it.startsWith(origen) }
+        if (motivo.isNotBlank()) check("Motivo", "motivo de la compra") { it == motivo || it.startsWith(motivo) }
+
+        if (problemas.isNotEmpty()) {
+            val msg = problemas.joinToString("; ")
+            if (p3CheckLogged != msg) { p3CheckLogged = msg; BotLog.add(p, "Mercantil paso 3: el resumen NO coincide ($msg). No toco Aceptar.") }
+            if (p3Regresos >= 2) {
+                blockAndPause(p, "Mercantil paso 3: el resumen sigue sin coincidir ($msg). No toqué Aceptar. Corrige en el paso 2 y pulsa START.")
+                return
+            }
+            val reg = button(nodes, "Regresar")
+            if (reg == null) {
+                blockAndPause(p, "Mercantil paso 3: el resumen no coincide ($msg) y no encuentro Regresar. No toqué Aceptar.")
+                return
+            }
+            if (!bringIntoView(p, reg, "Regresar")) return
+            if (canAct("p3:regresar", 3000L)) {
+                click(reg.node)
+                p3Regresos++
+                navCooldownUntil = System.currentTimeMillis() + 6000L
+                advanceFrom = 0; advanceCount = 0
+                status(p, "Mercantil paso 3: vuelvo al paso 2 para corregir ($msg).")
+            }
+            return
+        }
+        if (faltan.isNotEmpty()) {
+            // Aún no se leen todos los datos: esperar un momento a que cargue el resumen.
+            if (System.currentTimeMillis() - screenSince < 2500L) {
+                status(p, "Mercantil paso 3: leyendo el resumen (${faltan.joinToString(", ")})…")
+                return
+            }
+            if (p3CheckLogged != "faltan") { p3CheckLogged = "faltan"; BotLog.add(p, "Mercantil paso 3: no pude leer ${faltan.joinToString(", ")} en el resumen; lo demás coincide.") }
+        } else if (p3CheckLogged != "ok") {
+            p3CheckLogged = "ok"
+            BotLog.add(p, "Mercantil paso 3: resumen verificado (monto, ••••$account, origen y motivo correctos).")
+        }
+        pressAdvance(p, nodes, 3, "Aceptar", "Mercantil paso 3: Verifica tu operación → Aceptar.")
     }
 
     private fun paso4(p: SharedPreferences, nodes: List<N>, all: List<AccessibilityNodeInfo>) {
