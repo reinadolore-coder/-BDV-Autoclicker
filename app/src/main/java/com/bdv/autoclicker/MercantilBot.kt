@@ -246,6 +246,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             return true
         }
         val b = button(nodes, label) ?: return false
+        if (!bringIntoView(p, b, label)) return true
         if (!canAct("adv:$label:$step", 600L)) return true
         click(b.node)
         if (advanceFrom != step) advanceCount = 0
@@ -383,6 +384,42 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
             ?: matches.firstOrNull { enabledDeep(it.node) }
     }
 
+    private var scrollAt = 0L
+    private var scrollTries = 0
+
+    /**
+     * Si el elemento está fuera de la pantalla, baja/sube la página hasta él (sin que tengas
+     * que mover la barra). Devuelve true si ya está a la vista y se puede tocar.
+     */
+    private fun bringIntoView(p: SharedPreferences, n: N, que: String): Boolean {
+        if (onScreen(n.rect)) { scrollTries = 0; return true }
+        val now = System.currentTimeMillis()
+        if (now - scrollAt < 450L) return false
+        scrollAt = now
+        scrollTries++
+        val dm = svc.resources.displayMetrics
+        val abajo = n.rect.height() == 0 || n.rect.centerY() > dm.heightPixels / 2
+        // 1) Pedir a Chrome que muestre el elemento.
+        n.node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
+        // 2) Desde el segundo intento, desplazar el contenedor o deslizar el dedo.
+        if (scrollTries >= 2) {
+            var c: AccessibilityNodeInfo? = n.node.parent
+            var d = 0
+            while (c != null && d < 25 && !c.isScrollable) { c = c.parent; d++ }
+            val ok = c?.performAction(if (abajo) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) ?: false
+            if (!ok || scrollTries >= 4) {
+                val x = dm.widthPixels * 0.5f
+                val y1 = dm.heightPixels * (if (abajo) 0.70f else 0.35f)
+                val y2 = dm.heightPixels * (if (abajo) 0.35f else 0.70f)
+                val path = Path().apply { moveTo(x, y1); lineTo(x, y2) }
+                svc.dispatchGesture(GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(path, 0L, 280L)).build(), null, null)
+            }
+        }
+        status(p, "Mercantil: ${if (abajo) "bajando" else "subiendo"} la página hasta $que (intento $scrollTries).")
+        return false
+    }
+
     /** Devuelve true solo cuando se envió el toque. */
     private fun pressButton(p: SharedPreferences, nodes: List<N>, label: String, msg: String, gap: Long = 700L): Boolean {
         val b = button(nodes, label) ?: return false
@@ -433,13 +470,30 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         }
 
         // Indicador "N de 4" del círculo (puede venir como "1 de 4", "1de4" o partido).
-        val indicador = Regex("""(?:^|[^0-9])([1-4]) ?de ?4(?:[^0-9]|$)""").find(joined)?.groupValues?.get(1)?.toIntOrNull()
+        // Mercantil deja en la página los 4 pasos y las listas de opciones aunque no se vean:
+        // primero se mira solo lo que está en pantalla; lo demás es el último recurso.
+        val indRe = Regex("""(?:^|[^0-9])([1-4]) ?de ?4(?:[^0-9]|$)""")
+        val vis = nodes.filter { onScreen(it.rect) }
+        val visJoined = vis.joinToString(" | ") { it.plain }
+        fun hasV(s: String) = visJoined.contains(s)
+        val indicadorV = indRe.find(visJoined)?.groupValues?.get(1)?.toIntOrNull()
+        val indicador = indicadorV ?: indRe.find(joined)?.groupValues?.get(1)?.toIntOrNull()
+        val p2Labels = vis.count { it.plain == "desde mi cuenta" || it.plain == "a mi cuenta" ||
+            it.plain == "origen de los fondos" || it.plain == "motivo de la compra" }
+        val pasoVisible = when {
+            indicadorV == 4 || vis.any { it.plain == "declaracion jurada" || it.plain == "acepto la declaracion jurada" } -> "paso4"
+            indicadorV == 3 || vis.any { it.plain == "verifica tu operacion" } || hasV("para ejecutar la operacion, valida") -> "paso3"
+            indicadorV == 2 || vis.any { it.plain == "completa los datos" } || p2Labels >= 2 -> "paso2"
+            indicadorV == 1 || hasV("ingresa el monto a comprar") || vis.any { it.plain == "tipo de moneda" || it.plain.startsWith("monto a comprar (usd)") } -> "paso1"
+            else -> null
+        }
         val newScreen = when {
             has("compra fue exitosa") || (has("listo") && has("exitosa")) -> "exito"
             errorVisible(nodes, indicador) -> "error"
             has("sesion ha expirado") || has("sesion expirada") || has("su sesion ha finalizado") || has("tu sesion ha finalizado") -> "sesion"
             has("saldo insuficiente") || has("fondos insuficientes") ||
                 saldoError(nodes) -> "saldo"
+            pasoVisible != null -> pasoVisible
             indicador == 4 || stepIs(nodes, 4, "declaracion jurada") || has("acepto la declaracion jurada") -> "paso4"
             indicador == 3 || stepIs(nodes, 3, "verifica tu operacion") || has("para ejecutar la operacion, valida") -> "paso3"
             indicador == 2 || stepIs(nodes, 2, "completa los datos") ||
@@ -691,6 +745,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
                 p1Diag(p, nodes)
                 return
             }
+            if (!bringIntoView(p, dol, "Dólares")) return
             if (canAct("p1:dolares", 800L)) {
                 // Tocar el botón por su centro en pantalla: en la web el texto
                 // no siempre es el elemento que recibe el clic.
@@ -827,13 +882,12 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
         val destError = nodes.any { onScreen(it.rect) && it.plain.contains("selecciona la cuenta destino") }
         if (destError) p2Chosen.remove("a mi cuenta")
         fun done(l: String): Boolean {
-            val b = band(l)
-            if (l == "a mi cuenta") {
-                // Solo vale si se ve la cuenta configurada y no hay error de cuenta destino.
-                return !destError && b.any { valueOk(l, it.plain) }
-            }
-            if (b.any { valueOk(l, it.plain) }) return true
-            if (b.any { it.plain.startsWith("selecciona") }) return false
+            // Solo cuenta el valor que muestra la casilla (el primero bajo el rótulo). Las
+            // opciones de la lista existen ocultas en la página y antes engañaban al bot.
+            val v = valueOf(l)?.plain.orEmpty()
+            if (v.isEmpty() || v.startsWith("selecciona")) return false
+            if (l == "a mi cuenta") return !destError && valueOk(l, v)
+            if (valueOk(l, v)) return true
             // Ya lo elegí en esta pantalla, o lo abrí 3 veces: no insistir (evita el bucle).
             return l in p2Chosen || (p2Opens[l] ?: 0) >= 3
         }
@@ -870,6 +924,7 @@ class MercantilBot(private val svc: AccessibilityService, private val handler: H
                 return
             }
             val target = valueOf(l) ?: labelNodes[l] ?: continue
+            if (!bringIntoView(p, target, l.replaceFirstChar { it.uppercase() })) return
             if (canAct("p2:open:$l", 900L)) {
                 val ok = click(target.node)
                 if (!ok && valueOf(l) == null) {
