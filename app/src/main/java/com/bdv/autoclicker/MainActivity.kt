@@ -67,6 +67,12 @@ class MainActivity : Activity() {
     private lateinit var calculateButton: Button
     private var detectedLimitUsd: Double? = null
     private var rateVerifiedToday = false
+    private var settingRateProgrammatically = false
+
+    private fun setRateProgrammatically(value: String) {
+        settingRateProgrammatically = true
+        try { bcvRate.setText(value) } finally { settingRateProgrammatically = false }
+    }
     private val caracasZone = ZoneId.of("America/Caracas")
     private val rateHandler = Handler(Looper.getMainLooper())
     private val rateRefreshTask = object : Runnable {
@@ -170,6 +176,27 @@ class MainActivity : Activity() {
             background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, line)
         }
         rateCard.addView(bcvRate, fullWidth())
+        bcvRate.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (settingRateProgrammatically || !::rateStatus.isInitialized) return
+                val manual = parseAmount(s?.toString().orEmpty())?.takeIf { it > 0 }
+                if (manual == null) {
+                    rateVerifiedToday = false
+                    if (::result.isInitialized) result.text = "Escribe una tasa válida (por ejemplo 298,14)."
+                    return
+                }
+                rateVerifiedToday = true
+                getSharedPreferences("bdv_state", MODE_PRIVATE).edit()
+                    .putString("bcv_rate", manual.toString())
+                    .putString("bot_rate", manual.toString())
+                    .apply()
+                rateStatus.text = "✎ Tasa editada a mano: se usará para el cálculo y el bot."
+                rateStatus.setTextColor(Color.rgb(255, 190, 92))
+                if (::result.isInitialized && ::amount.isInitialized) calculateTotal()
+            }
+        })
         rateStatus = text("Consultando…", 12f, muted, false).apply {
             setPadding(0, dp(5), 0, dp(2))
         }
@@ -439,8 +466,11 @@ class MainActivity : Activity() {
         // Barra de estado: punto de color (solo lectura) + texto + botón real
         // Pausar / Reanudar / Activar según el estado verdadero del bot.
         automationStatus = text("Bot en pausa", 13f, Color.WHITE, true).apply {
-            maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            // Texto completo, sin "…": la barra crece en alto lo que haga falta.
+            maxLines = Int.MAX_VALUE
+            ellipsize = null
+            setSingleLine(false)
+            setHorizontallyScrolling(false)
             setPadding(dp(10), 0, dp(8), 0)
         }
         val statusRow = LinearLayout(this).apply {
@@ -774,7 +804,6 @@ class MainActivity : Activity() {
             else -> "Bot en pausa"
         }
         val tail = last?.replace(Regex("""\s+"""), " ")?.trim().orEmpty()
-            .let { if (it.length > 80) it.take(79) + "…" else it }
         return if (tail.isBlank()) head else "$head · $tail"
     }
 
@@ -1165,10 +1194,16 @@ class MainActivity : Activity() {
                         rate = candidate
                         prefs.edit().remove("bcv_pending_rate").remove("bcv_pending_date").apply()
                     }
-                    !effectiveDate.isAfter(today) && ageDays in 0..3 -> {
+                    !effectiveDate.isAfter(today) -> {
+                        // Fin de semana o feriado: la fuente devuelve la última
+                        // fecha hábil publicada. Se muestra igual, con aviso.
                         rate = candidate
                     }
-                    else -> throw IllegalStateException("Fecha de vigencia inesperada ($date).")
+                    else -> {
+                        // Fecha futura distinta de mañana: no se descarta la tasa,
+                        // se muestra con aviso para que la usuaria la revise.
+                        rate = candidate
+                    }
                 }
             } catch (e: Exception) {
                 error = e.message ?: "No se pudo consultar la tasa."
@@ -1178,7 +1213,7 @@ class MainActivity : Activity() {
 
             runOnUiThread {
                 if (rate != null) {
-                    bcvRate.setText(rate.toString())
+                    setRateProgrammatically(rate.toString())
                     rateVerifiedToday = true
                     val effective = parseRateDate(date)
                     val currentDate = LocalDate.now(caracasZone)
@@ -1186,12 +1221,16 @@ class MainActivity : Activity() {
                         .putString("bcv_rate", rate.toString())
                         .putString("bcv_rate_date", date)
                         .apply()
-                    rateStatus.text = if (effective == currentDate) {
-                        "✓ Tasa BCV vigente hoy · Fecha valor: $date · Fuente: BCV Today"
-                    } else {
-                        "✓ Última tasa oficial disponible · Fecha valor: $date · Se conserva hasta la próxima vigencia."
+                    val ageNow = effective?.let { java.time.temporal.ChronoUnit.DAYS.between(it, currentDate) }
+                    rateStatus.text = when {
+                        effective == currentDate ->
+                            "✓ Tasa BCV vigente hoy · Fecha valor: $date · Fuente: BCV Today"
+                        ageNow != null && ageNow in 0..10 ->
+                            "⚠️ Última tasa publicada (fecha valor: $date), por fin de semana o feriado. Puedes editarla a mano."
+                        else ->
+                            "⚠️ Tasa publicada con fecha valor $date. Revísala; puedes editarla a mano."
                     }
-                    rateStatus.setTextColor(green)
+                    rateStatus.setTextColor(if (effective == currentDate) green else Color.rgb(255, 190, 92))
                     calculateTotal()
                     if (::balancesStatus.isInitialized) refreshBalanceSummary()
                 } else {
@@ -1199,20 +1238,25 @@ class MainActivity : Activity() {
                     val cachedDate = prefs.getString("bcv_rate_date", "").orEmpty()
                     val cachedEffective = parseRateDate(cachedDate)
                     val currentDate = LocalDate.now(caracasZone)
-                    val cachedAge = cachedEffective?.let {
-                        java.time.temporal.ChronoUnit.DAYS.between(it, currentDate)
-                    }
-                    if (cachedRate != null && cachedRate > 0 && cachedAge != null && cachedAge in 0..3) {
-                        bcvRate.setText(cachedRate.toString())
+                    val manualRate = parseAmount(bcvRate.text.toString())?.takeIf { it > 0 }
+                    if (cachedRate != null && cachedRate > 0) {
+                        // Nunca se borra la tasa: se muestra la última guardada con aviso.
+                        if (manualRate == null) setRateProgrammatically(cachedRate.toString())
                         rateVerifiedToday = true
-                        rateStatus.text = "✓ Se conserva la última tasa válida · Fecha valor: $cachedDate. Próxima consulta automática en 15 min."
-                        rateStatus.setTextColor(green)
+                        val dateLabel = if (cachedEffective != null) "fecha valor: $cachedDate" else "sin fecha"
+                        rateStatus.text = "⚠️ Última tasa publicada ($dateLabel). No se pudo actualizar: $error. Puedes editarla a mano."
+                        rateStatus.setTextColor(Color.rgb(255, 190, 92))
+                        calculateTotal()
+                    } else if (manualRate != null) {
+                        rateVerifiedToday = true
+                        rateStatus.text = "⚠️ No se pudo consultar la tasa ($error). Se usa la tasa escrita a mano."
+                        rateStatus.setTextColor(Color.rgb(255, 190, 92))
                         calculateTotal()
                     } else {
                         rateVerifiedToday = false
-                        rateStatus.text = "No hay una tasa BCV vigente validada: $error"
+                        rateStatus.text = "No se pudo consultar la tasa BCV: $error. Escríbela a mano en la casilla."
                         rateStatus.setTextColor(Color.rgb(255, 190, 92))
-                        result.text = "No calculamos hasta obtener una tasa BCV válida."
+                        result.text = "Escribe la tasa BCV o pulsa Actualizar tasa."
                     }
                     if (::balancesStatus.isInitialized) refreshBalanceSummary()
                 }
