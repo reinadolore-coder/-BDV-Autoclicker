@@ -394,7 +394,7 @@ class BdvAccessibilityService : AccessibilityService() {
             .putBoolean("automation_active", activate)
             .putString(
                 "last_service_status",
-                if (activate) "Mercantil: START pulsado (versión 27-dic Q, elige ••••3126 sin depender de «Buscar», tope de errores y menú). Leyendo la página."
+                if (activate) "Mercantil: START pulsado (versión 27-dic R, rápida: ••••3126 directo, Aceptar separado). Leyendo la página."
                 else "Mercantil: bot pausado desde el botón flotante."
             ).apply()
         updateFloatingButton()
