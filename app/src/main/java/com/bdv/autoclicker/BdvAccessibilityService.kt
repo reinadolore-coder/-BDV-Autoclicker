@@ -155,6 +155,8 @@ class BdvAccessibilityService : AccessibilityService() {
             if (!msg.isNullOrBlank()) BotLog.add(p, msg)
         }
         if (key == BotLog.KEY || key == "funds_block" || key == "form_block" || key == "visible_balance_usd" || key == "visible_balance_ves" || key == "bdv_logged_in") mainHandler.post { refreshLogOverlay() }
+        // Overlay compartido: franja amarilla ↔ LOG sigue al estado del bot (BDV y Mercantil).
+        if (key == "automation_active") mainHandler.post { updateFloatingButton() }
         // START / PAUSAR BOT (desde cualquier lugar): reiniciar el estado del paso.
         if (key == "automation_active" && !MercantilBot.isMercantilMode(p)) mainHandler.post { resetFlowState(p, null) }
     }
@@ -426,8 +428,12 @@ class BdvAccessibilityService : AccessibilityService() {
                     BotLog.add(prefs, "⛔ BOT DETENIDO: $reason")
                 }
             }
+            // Bot apagado: la franja amarilla se oculta y se abre el LOG completo.
+            prefs.edit().putBoolean("log_overlay_minimized", false).apply()
         } else if (active && wasActive != true) {
-            prefs.edit().remove("stop_reason").apply()
+            prefs.edit().remove("stop_reason").putBoolean("log_overlay_minimized", false).apply()
+            // Al reactivar, la franja vuelve limpia: no repite la última línea del LOG anterior.
+            stripSinceLine = BotLog.lines(prefs).lastOrNull()
         }
         // Con el bot parado el registro vuelve a ser tocable y grande.
         if (!active && overlayPassThrough) setOverlayPassThrough(false) else refreshLogOverlay()
@@ -453,6 +459,15 @@ class BdvAccessibilityService : AccessibilityService() {
     private var logStartX = 0
     private var logStartY = 0
     private var logDragged = false
+    /** Franja amarilla (bot activo): última línea del LOG al activarse, para mostrarla limpia. */
+    private var stripSinceLine: String? = null
+
+    /** Mantiene la ventana flotante dentro de la pantalla. */
+    private fun clampOverlay(view: android.view.View, lp: WindowManager.LayoutParams) {
+        val dm = resources.displayMetrics
+        lp.x = lp.x.coerceIn(0, (dm.widthPixels - view.width).coerceAtLeast(0))
+        lp.y = lp.y.coerceIn(0, (dm.heightPixels - view.height).coerceAtLeast(0))
+    }
 
     private fun showLogOverlay(wm: WindowManager) {
         if (logOverlay != null) return
@@ -497,8 +512,9 @@ class BdvAccessibilityService : AccessibilityService() {
                     val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
                     if (kotlin.math.abs(dx) > slop || kotlin.math.abs(dy) > slop) logDragged = true
                     if (logDragged) {
-                        lp.x = (logStartX + dx.toInt()).coerceAtLeast(0)
-                        lp.y = (logStartY + dy.toInt()).coerceAtLeast(0)
+                        lp.x = logStartX + dx.toInt()
+                        lp.y = logStartY + dy.toInt()
+                        clampOverlay(view, lp)
                         try { wm.updateViewLayout(view, lp) } catch (_: Exception) { }
                     }
                     true
@@ -506,6 +522,13 @@ class BdvAccessibilityService : AccessibilityService() {
                 android.view.MotionEvent.ACTION_UP -> {
                     if (logDragged) {
                         prefs.edit().putInt("log_overlay_x", lp.x).putInt("log_overlay_y", lp.y).apply()
+                    } else if (prefs.getBoolean("automation_active", false)) {
+                        // Toque corto en la franja amarilla: apaga el bot (mismo camino que
+                        // PAUSAR BOT, en BDV y en Mercantil), oculta la franja y abre el LOG.
+                        prefs.edit().putBoolean("log_overlay_minimized", false).apply()
+                        floatingStartButton?.performClick()
+                        refreshLogOverlay()
+                        try { wm.updateViewLayout(view, lp) } catch (_: Exception) { }
                     } else {
                         val minimized = !prefs.getBoolean("log_overlay_minimized", false)
                         prefs.edit().putBoolean("log_overlay_minimized", minimized).apply()
@@ -537,8 +560,9 @@ class BdvAccessibilityService : AccessibilityService() {
         val tv = logOverlay
         val lp = logOverlayParams
         if (tv != null && lp != null) {
-            lp.flags = if (on) lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            else lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            // Sin FLAG_NOT_TOUCHABLE: la franja siempre se puede arrastrar y tocar.
+            // Los toques del bot ya evitan su rectángulo (ownOverlayScreenRects).
+            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
             try { overlayWindowManager?.updateViewLayout(tv, lp) } catch (_: Exception) { }
         }
         refreshLogOverlay()
@@ -590,6 +614,17 @@ class BdvAccessibilityService : AccessibilityService() {
     private fun refreshLogOverlay() {
         val tv = logOverlay ?: return
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        if (prefs.getBoolean("automation_active", false)) {
+            // Bot activo (BDV o Mercantil): solo la franja amarilla con hora y estado.
+            val last = BotLog.lines(prefs).lastOrNull()
+            tv.textSize = 12f
+            tv.maxLines = 2
+            tv.maxWidth = (resources.displayMetrics.widthPixels * 0.8f).toInt()
+            tv.text = if (last == null || last == stripSinceLine) {
+                java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + "  ▶ Bot activo (toca = apagar y ver LOG)"
+            } else last
+            return
+        }
         if (prefs.getBoolean("log_overlay_minimized", false)) {
             tv.maxLines = 1
             tv.maxWidth = Int.MAX_VALUE
