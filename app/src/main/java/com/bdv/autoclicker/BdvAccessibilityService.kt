@@ -58,6 +58,13 @@ class BdvAccessibilityService : AccessibilityService() {
     private var formBlockScreen = ""
     /** Registro en modo «deja pasar los toques» mientras el bot llena el formulario. */
     private var overlayPassThrough = false
+    /** Último estado de START visto por el overlay, para registrar cada parada. */
+    private var lastOverlayActive: Boolean? = null
+
+    /** Paquetes del diálogo de huella en distintos fabricantes (MIUI, Samsung, etc.). */
+    private fun isBiometricPackage(pkg: String): Boolean =
+        listOf("systemui", "biometric", "fingerprint", "securitycenter", "faceunlock")
+            .any { pkg.contains(it, ignoreCase = true) }
     private var continueSig = ""
     private var continueTaps = 0
     private var lastContinueTapAt = 0L
@@ -187,7 +194,7 @@ class BdvAccessibilityService : AccessibilityService() {
                         resetFlowState(prefs, "Pantalla bloqueada/apagada: ciclo reiniciado. Seguirá al volver a BDV.")
                     }
                 } else if (bdvActive && fg != null && !isBdvPackage(fg, prefs) &&
-                    !fg.contains("systemui", true) && lastBdvPackage.isNotBlank()) {
+                    !isBiometricPackage(fg) && !biometricOnScreen() && lastBdvPackage.isNotBlank()) {
                     // Salir a com.miui.home / launcher, a esta app o a otra app: reiniciar el ciclo.
                     if (!leftBdvReset) {
                         leftBdvReset = true
@@ -272,7 +279,7 @@ class BdvAccessibilityService : AccessibilityService() {
                     .putBoolean("automation_active", activate)
                     .putString(
                         "last_service_status",
-                        if (activate) "START pulsado (versión 24-dic I, listas Destino/Actividad y bloqueo real). Comprobando la pantalla actual de Banco de Venezuela."
+                        if (activate) "START pulsado (versión 28-dic T, registro grande y motivo de parada). Comprobando la pantalla actual de Banco de Venezuela."
                         else "Automatización pausada desde el botón flotante."
                     ).apply()
                 updateFloatingButton()
@@ -405,6 +412,25 @@ class BdvAccessibilityService : AccessibilityService() {
     private fun updateFloatingButton() {
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         val active = prefs.getBoolean("automation_active", false)
+        val wasActive = lastOverlayActive
+        lastOverlayActive = active
+        if (wasActive == true && !active) {
+            // El bot se detuvo (por la persona o por un bloqueo): dejar el motivo
+            // escrito en el registro y en la cabecera, aunque no fuera un bloqueo
+            // de formulario o de saldo.
+            val reason = prefs.getString("last_service_status", null).orEmpty().trim()
+                .ifBlank { "sin motivo registrado" }
+            if (!MercantilBot.isMercantilMode(prefs)) {
+                prefs.edit().putString("stop_reason", reason).apply()
+                if (BotLog.lines(prefs).lastOrNull()?.contains(reason.take(40)) != true) {
+                    BotLog.add(prefs, "⛔ BOT DETENIDO: $reason")
+                }
+            }
+        } else if (active && wasActive != true) {
+            prefs.edit().remove("stop_reason").apply()
+        }
+        // Con el bot parado el registro vuelve a ser tocable y grande.
+        if (!active && overlayPassThrough) setOverlayPassThrough(false) else refreshLogOverlay()
         floatingStartButton?.text = if (active) "PAUSAR BOT" else "START"
         // Mientras el bot trabaja, la pantalla no se apaga (los toques del bot
         // no cuentan para Android como actividad del usuario).
@@ -432,7 +458,7 @@ class BdvAccessibilityService : AccessibilityService() {
         if (logOverlay != null) return
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         val tv = android.widget.TextView(this).apply {
-            textSize = 10f
+            textSize = 12f
             setTextColor(Color.rgb(255, 235, 150))
             typeface = android.graphics.Typeface.MONOSPACE
             setPadding(dp(6), dp(3), dp(6), dp(3))
@@ -570,10 +596,17 @@ class BdvAccessibilityService : AccessibilityService() {
             tv.text = "\uD83D\uDCCB LOG"
             return
         }
-        // Durante el formulario el registro se encoge (3 líneas) para no tapar las listas.
-        tv.maxWidth = (resources.displayMetrics.widthPixels * (if (overlayPassThrough) 0.5f else 0.62f)).toInt()
-        tv.maxLines = if (overlayPassThrough) 4 else 7
-        val lines = BotLog.lines(prefs).takeLast(if (overlayPassThrough) 2 else 5)
+        // Durante el formulario el registro se encoge para no tapar las listas.
+        // Con el bot parado se agranda y muestra más líneas, con el motivo arriba.
+        val activeNow = prefs.getBoolean("automation_active", false)
+        tv.textSize = if (overlayPassThrough) 11f else 12f
+        tv.maxWidth = (resources.displayMetrics.widthPixels * when {
+            overlayPassThrough -> 0.6f
+            !activeNow -> 0.94f
+            else -> 0.8f
+        }).toInt()
+        tv.maxLines = when { overlayPassThrough -> 6; !activeNow -> 18; else -> 10 }
+        val lines = BotLog.lines(prefs).takeLast(when { overlayPassThrough -> 3; !activeNow -> 12; else -> 7 })
         val body = if (lines.isEmpty()) "Registro del bot: sin acciones." else lines.joinToString("\n")
         // Primera línea fija: saldo en dólares leído de BDV (o "no disponible").
         val usd = prefs.getString("visible_balance_usd", null)?.takeIf { it.isNotBlank() }
@@ -584,9 +617,11 @@ class BdvAccessibilityService : AccessibilityService() {
             tv.text = body + if (overlayPassThrough) "" else "\n(toca = ocultar · arrastra = mover)"
             return
         }
+        val stopReason = prefs.getString("stop_reason", null)?.takeIf { !activeNow && it.isNotBlank() }
         val header = when {
             fundsBlock != null -> fundsBlock
             formBlock != null -> formBlock
+            stopReason != null -> "⛔ Bot detenido: $stopReason"
             usd != null -> "\uD83D\uDCB5 Saldo USD: $usd"
             prefs.getBoolean("bdv_logged_in", false) -> "\uD83D\uDCB5 Saldo USD: no disponible (BDV no lo muestra en esta pantalla)"
             else -> "\uD83D\uDCB5 Saldo USD: no disponible (inicia sesión en BDV)"
@@ -2417,7 +2452,7 @@ class BdvAccessibilityService : AccessibilityService() {
             for (w in windows) {
                 val r = w.root ?: continue
                 val pkg = r.packageName?.toString().orEmpty()
-                if (!pkg.contains("systemui", true) && !pkg.contains("biometric", true)) continue
+                if (!isBiometricPackage(pkg)) continue
                 // Ignorar la barra de estado / notificaciones (ventanas pequeñas arriba):
                 // el diálogo de huella ocupa buena parte de la pantalla.
                 val wb = android.graphics.Rect(); w.getBoundsInScreen(wb)
@@ -2681,9 +2716,9 @@ class BdvAccessibilityService : AccessibilityService() {
             .find(items.joinToString(" ") { it.text })?.let { m ->
                 m.groupValues[1].ifBlank { m.groupValues[2] }.let { parseBdvNumber(it) }
             }
-            ?: items.takeIf { list -> list.none { plainText(it.text).startsWith("monto") } }
-                ?.firstOrNull { Regex("""(?i)^bs\.?\s*[0-9][0-9.,]*$""").matches(it.text.trim()) }
-                ?.let { parseBdvNumber(it.text.replace(Regex("""(?i)bs\.?"""), "").trim()) }
+            // Antes se tomaba cualquier "Bs. X" suelto como saldo; tras el monto y
+            // la huella ese número es el equivalente/total de la compra y el bot se
+            // detenía por "saldo no disponible". Solo vale el rótulo "Saldo disponible".
         if (!prefs.getBoolean("final_continue_sent", false) && stopIfNoFunds(prefs, screenVes)) return
 
         // Registrar cada pantalla nueva que muestra BDV.
