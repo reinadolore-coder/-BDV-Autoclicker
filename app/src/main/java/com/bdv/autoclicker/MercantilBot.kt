@@ -162,6 +162,9 @@ class MercantilBot(
     private var candScreen = ""
     private var candSince = 0L
     private var p3CheckLogged = ""
+    /** 28-dic V: desplazamientos suaves del resumen (paso 3) para leer datos que faltan. */
+    private var p3SoftScrolls = 0
+    private var p3SoftAt = 0L
     /** 28-dic U: Regresar del paso 3 (único caso en que se acepta bajar de 3/4 a 2). */
     private var p3RegresarAt = 0L
     /** 28-dic U: desplazamientos de la lista abierta buscando la opción. */
@@ -187,6 +190,7 @@ class MercantilBot(
         finalStep = 0; finalAt = 0L; finalCount = 0
         errorTotal = 0; navClicks = 0; pendingFieldRect = null; optRect = null; optSince = 0L
         candScreen = ""; candSince = 0L; p3RegresarAt = 0L; listScrolls = 0
+        p3SoftScrolls = 0; p3SoftAt = 0L
     }
 
     private fun stepNumber(sc: String): Int = when (sc) {
@@ -600,6 +604,9 @@ class MercantilBot(
                     it.plain == "origen de los fondos" || it.plain == "motivo de la compra") } >= 2 -> "paso2"
             indicador == 1 || stepIs(nodes, 1, "ingresa el monto a comprar") || has("ingresa el monto a comprar") ||
                 has("tipo de moneda") || has("monto a comprar (usd)") -> "paso1"
+            // 28-dic V: ya en el resumen y Aceptar sigue en la página: es el mismo paso
+            // (lectura parcial tras desplazar), no una pantalla desconocida → nunca al menú.
+            lastFormStep >= 3 && button(formNodes(nodes), "Aceptar") != null -> if (lastFormStep == 4) "paso4" else "paso3"
             else -> "otro"
         }
         // 28-dic U: en el resumen (3 o 4 de 4) los rótulos «A mi cuenta/Origen/Motivo» también
@@ -631,6 +638,7 @@ class MercantilBot(
             val nn = stepNumber(newScreen)
             if (nn == 1 || nn >= 3) { p2Chosen.clear(); p2Opens.clear(); p2VerifyUntil = 0L }
             if (nn == 2 || nn == 1) p3CheckLogged = ""
+            if (nn != 3) { p3SoftScrolls = 0; p3SoftAt = 0L }
             strayListSince = 0L
             listScrolls = 0
             amountAttempt = 0
@@ -799,6 +807,12 @@ class MercantilBot(
             return
         }
         // Estaba en el formulario hace nada: un parpadeo de la página no es motivo para ir al menú.
+        // 28-dic V: desde el resumen (3/4 de 4) con Aceptar o Regresar en la página no se
+        // abre nunca Mercado de divisas: se espera a que el paso vuelva a leerse.
+        if (lastFormStep >= 3 && nodes.any { it.plain == "aceptar" || it.plain == "regresar" }) {
+            status(p, "Mercantil: sigo en el paso $lastFormStep de 4 (veo Aceptar/Regresar); no abro el menú.")
+            return
+        }
         if (lastFormStep >= 1 && now - lastFormSeenAt < 6000L) {
             status(p, "Mercantil: el paso $lastFormStep de 4 dejó de leerse un momento; espero sin abrir el menú.")
             return
@@ -1262,7 +1276,28 @@ class MercantilBot(
                 status(p, "Mercantil paso 3: leyendo el resumen (${faltan.joinToString(", ")})…")
                 return
             }
-            if (p3CheckLogged != "faltan") { p3CheckLogged = "faltan"; BotLog.add(p, "Mercantil paso 3: no pude leer ${faltan.joinToString(", ")} en el resumen; lo demás coincide.") }
+            // 28-dic V: lectura parcial ≠ error. Hasta 2 desplazamientos suaves para leerlos;
+            // después se valida por «3 de 4» + Aceptar presente (los 4 datos ya se verificaron
+            // en los pasos 1 y 2). Nunca se rebota a Mercado de divisas por esto.
+            val nowS = System.currentTimeMillis()
+            if (p3SoftScrolls < 2) {
+                if (nowS - p3SoftAt < 400L) return
+                p3SoftAt = nowS
+                p3SoftScrolls++
+                val dm = svc.resources.displayMetrics
+                val x = dm.widthPixels * 0.5f
+                val path = Path().apply { moveTo(x, dm.heightPixels * 0.66f); lineTo(x, dm.heightPixels * 0.46f) }
+                svc.dispatchGesture(GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(path, 0L, 220L)).build(), null, null)
+                status(p, "Mercantil paso 3: no leo ${faltan.joinToString(", ")}; desplazo suave el resumen ($p3SoftScrolls de 2).")
+                return
+            }
+            if (nowS - p3SoftAt < 400L) return
+            if (button(nodes, "Aceptar") == null) {
+                status(p, "Mercantil paso 3: no leo ${faltan.joinToString(", ")} y aún no veo Aceptar; espero sin salir del paso.")
+                return
+            }
+            if (p3CheckLogged != "faltan") { p3CheckLogged = "faltan"; BotLog.add(p, "Mercantil paso 3: no pude leer ${faltan.joinToString(", ")} en el resumen; lo demás coincide. Paso 3 de 4 confirmado con Aceptar visible → sigo (sin volver a Mercado de divisas).") }
         } else if (p3CheckLogged != "ok") {
             p3CheckLogged = "ok"
             BotLog.add(p, "Mercantil paso 3: resumen verificado (monto, ••••$account, origen y motivo correctos).")

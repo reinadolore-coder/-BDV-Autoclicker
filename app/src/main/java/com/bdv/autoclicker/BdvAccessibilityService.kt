@@ -147,6 +147,9 @@ class BdvAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainExecutor = Executor { command -> mainHandler.post(command) }
     private var logOverlay: android.widget.TextView? = null
+    /** 28-dic V: fuera del banco (com.miui.home u otra app) el LOG se colapsa al chip 📋 LOG. */
+    private var overlayOutsideBank = false
+    private var outsideFg: String? = null
     private var lastScreenName = ""
     private var lastConfirmTapAt = 0L
     private val statusLogListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
@@ -207,6 +210,15 @@ class BdvAccessibilityService : AccessibilityService() {
                             else "Cambiaste de ventana ($fg): ciclo reiniciado. Seguirá al volver a BDV."
                         )
                     }
+                }
+                // 28-dic V: fuera del banco (inicio u otra app) colapsar el LOG para no tapar la pantalla.
+                val outside = fg != null && fg != packageName && !isBiometricPackage(fg) &&
+                    !fg.contains("systemui", ignoreCase = true) && !biometricOnScreen() &&
+                    (if (MercantilBot.isMercantilMode(prefs)) !MercantilBot.isBrowser(fg) else !isBdvPackage(fg, prefs))
+                if (outside && fg != outsideFg) {
+                    outsideFg = fg; overlayOutsideBank = true; refreshLogOverlay()
+                } else if (!outside && outsideFg != null) {
+                    outsideFg = null; overlayOutsideBank = false; refreshLogOverlay()
                 }
                 if (fg == packageName) {
                     removeFloatingStartButton()
@@ -281,7 +293,7 @@ class BdvAccessibilityService : AccessibilityService() {
                     .putBoolean("automation_active", activate)
                     .putString(
                         "last_service_status",
-                        if (activate) "START pulsado (versión 28-dic T, registro grande y motivo de parada). Comprobando la pantalla actual de Banco de Venezuela."
+                        if (activate) "START pulsado (versión 28-dic V, LOG compacto y movible). Comprobando la pantalla actual de Banco de Venezuela."
                         else "Automatización pausada desde el botón flotante."
                     ).apply()
                 updateFloatingButton()
@@ -403,7 +415,7 @@ class BdvAccessibilityService : AccessibilityService() {
             .putBoolean("automation_active", activate)
             .putString(
                 "last_service_status",
-                if (activate) "Mercantil: START pulsado (versión 28-dic U, rápida: scroll amplio en listas, monto de una vez, Aceptar inmediato). Leyendo la página."
+                if (activate) "Mercantil: START pulsado (versión 28-dic V, LOG compacto; paso 3 sin rebote al menú). Leyendo la página."
                 else "Mercantil: bot pausado desde el botón flotante."
             ).apply()
         updateFloatingButton()
@@ -473,10 +485,11 @@ class BdvAccessibilityService : AccessibilityService() {
         if (logOverlay != null) return
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         val tv = android.widget.TextView(this).apply {
-            textSize = 12f
+            textSize = 10.5f
             setTextColor(Color.rgb(255, 235, 150))
             typeface = android.graphics.Typeface.MONOSPACE
-            setPadding(dp(6), dp(3), dp(6), dp(3))
+            setPadding(dp(5), dp(2), dp(5), dp(2))
+            ellipsize = android.text.TextUtils.TruncateAt.END
             background = GradientDrawable().apply {
                 cornerRadius = dp(8).toFloat()
                 setColor(Color.argb(200, 0, 0, 0))
@@ -522,6 +535,11 @@ class BdvAccessibilityService : AccessibilityService() {
                 android.view.MotionEvent.ACTION_UP -> {
                     if (logDragged) {
                         prefs.edit().putInt("log_overlay_x", lp.x).putInt("log_overlay_y", lp.y).apply()
+                    } else if (overlayOutsideBank) {
+                        // Chip colapsado fuera del banco: un toque lo vuelve a abrir.
+                        overlayOutsideBank = false
+                        refreshLogOverlay()
+                        try { wm.updateViewLayout(view, lp) } catch (_: Exception) { }
                     } else if (prefs.getBoolean("automation_active", false)) {
                         // Toque corto en la franja amarilla: apaga el bot (mismo camino que
                         // PAUSAR BOT, en BDV y en Mercantil), oculta la franja y abre el LOG.
@@ -614,18 +632,27 @@ class BdvAccessibilityService : AccessibilityService() {
     private fun refreshLogOverlay() {
         val tv = logOverlay ?: return
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        if (overlayOutsideBank) {
+            // 28-dic V: fuera del banco, solo el chip (no tapa la pantalla de inicio ni otras apps).
+            tv.textSize = 10.5f
+            tv.maxLines = 1
+            tv.maxWidth = Int.MAX_VALUE
+            tv.text = "\uD83D\uDCCB LOG"
+            return
+        }
         if (prefs.getBoolean("automation_active", false)) {
             // Bot activo (BDV o Mercantil): solo la franja amarilla con hora y estado.
             val last = BotLog.lines(prefs).lastOrNull()
-            tv.textSize = 12f
+            tv.textSize = 11f
             tv.maxLines = 2
-            tv.maxWidth = (resources.displayMetrics.widthPixels * 0.8f).toInt()
+            tv.maxWidth = (resources.displayMetrics.widthPixels * 0.7f).toInt()
             tv.text = if (last == null || last == stripSinceLine) {
                 java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + "  ▶ Bot activo (toca = apagar y ver LOG)"
             } else last
             return
         }
         if (prefs.getBoolean("log_overlay_minimized", false)) {
+            tv.textSize = 10.5f
             tv.maxLines = 1
             tv.maxWidth = Int.MAX_VALUE
             tv.text = "\uD83D\uDCCB LOG"
@@ -634,14 +661,12 @@ class BdvAccessibilityService : AccessibilityService() {
         // Durante el formulario el registro se encoge para no tapar las listas.
         // Con el bot parado se agranda y muestra más líneas, con el motivo arriba.
         val activeNow = prefs.getBoolean("automation_active", false)
-        tv.textSize = if (overlayPassThrough) 11f else 12f
-        tv.maxWidth = (resources.displayMetrics.widthPixels * when {
-            overlayPassThrough -> 0.6f
-            !activeNow -> 0.94f
-            else -> 0.8f
-        }).toInt()
-        tv.maxLines = when { overlayPassThrough -> 6; !activeNow -> 18; else -> 10 }
-        val lines = BotLog.lines(prefs).takeLast(when { overlayPassThrough -> 3; !activeNow -> 12; else -> 7 })
+        // 28-dic V: LOG compacto (máx. 5 líneas, ancho moderado, fuente pequeña). Lo más
+        // reciente va arriba para que el motivo de parada nunca quede cortado.
+        tv.textSize = 10.5f
+        tv.maxWidth = (resources.displayMetrics.widthPixels * if (overlayPassThrough) 0.6f else 0.72f).toInt()
+        tv.maxLines = if (overlayPassThrough) 4 else 5
+        val lines = BotLog.lines(prefs).takeLast(if (overlayPassThrough) 3 else 4).reversed()
         val body = if (lines.isEmpty()) "Registro del bot: sin acciones." else lines.joinToString("\n")
         // Primera línea fija: saldo en dólares leído de BDV (o "no disponible").
         val usd = prefs.getString("visible_balance_usd", null)?.takeIf { it.isNotBlank() }
@@ -649,7 +674,7 @@ class BdvAccessibilityService : AccessibilityService() {
         val formBlock = prefs.getString("form_block", null)
         // En Mercantil no se muestra el saldo de BDV (confundía): solo el registro.
         if (MercantilBot.isMercantilMode(prefs)) {
-            tv.text = body + if (overlayPassThrough) "" else "\n(toca = ocultar · arrastra = mover)"
+            tv.text = (if (overlayPassThrough) "" else "\uD83D\uDCCB LOG (toca = ocultar · arrastra = mover)\n") + body
             return
         }
         val stopReason = prefs.getString("stop_reason", null)?.takeIf { !activeNow && it.isNotBlank() }
@@ -661,7 +686,7 @@ class BdvAccessibilityService : AccessibilityService() {
             prefs.getBoolean("bdv_logged_in", false) -> "\uD83D\uDCB5 Saldo USD: no disponible (BDV no lo muestra en esta pantalla)"
             else -> "\uD83D\uDCB5 Saldo USD: no disponible (inicia sesión en BDV)"
         }
-        tv.text = header + "\n" + body + if (overlayPassThrough) "" else "\n(toca = ocultar · arrastra = mover)"
+        tv.text = header + "\n" + body
     }
 
     private fun removeFloatingStartButton() {
