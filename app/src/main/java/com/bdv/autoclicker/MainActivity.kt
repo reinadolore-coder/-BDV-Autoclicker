@@ -68,10 +68,114 @@ class MainActivity : Activity() {
     private var detectedLimitUsd: Double? = null
     private var rateVerifiedToday = false
     private var settingRateProgrammatically = false
+    /** Calculadora de diferencia por aumento de tasa (solo pantalla; no toca el bot). */
+    private var calcHoy: EditText? = null
+    private var calcHoyManual = false
+    private var calcSyncing = false
+    private var calcRecalc: (() -> Unit)? = null
 
     private fun setRateProgrammatically(value: String) {
         settingRateProgrammatically = true
         try { bcvRate.setText(value) } finally { settingRateProgrammatically = false }
+        syncCalcHoy(value)
+    }
+
+    /** Precarga «Tasa hoy» con la tasa BCV mientras no se haya editado a mano. */
+    private fun syncCalcHoy(value: String) {
+        val f = calcHoy ?: return
+        if (calcHoyManual || parseAmount(value)?.takeIf { it > 0 } == null) return
+        calcSyncing = true
+        try { f.setText(value) } finally { calcSyncing = false }
+        calcRecalc?.invoke()
+    }
+
+    private fun buildDiffCalculator(): View {
+        val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
+        val c = card()
+        c.addView(sectionTitle("🧮 DIFERENCIA POR AUMENTO DE TASA", ""))
+        fun field(hintText: String, key: String, initial: String = ""): EditText = EditText(this).apply {
+            hint = hintText
+            inputType = 8194
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(190, 205, 220))
+            setSingleLine(true)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = rounded(intArrayOf(fieldBlue, fieldBlue), 12, line)
+            setText(prefs.getString(key, null) ?: initial)
+        }
+        fun row(l1: String, f1: EditText, l2: String, f2: EditText): View = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            fun col(l: String, f: EditText) = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(text(l, 12f, muted, true).apply { setPadding(0, dp(6), 0, dp(3)) })
+                addView(f, fullWidth())
+            }
+            addView(col(l1, f1), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
+            addView(col(l2, f2), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
+        }
+        val cupo = field("Ej: 500", "calc_cupo")
+        val comprado = field("Ej: 250", "calc_comprado")
+        val bcvNow = parseAmount(if (::bcvRate.isInitialized) bcvRate.text.toString() else "")
+            ?: prefs.getString("bcv_rate", null)?.toDoubleOrNull()
+        val hoySaved = prefs.getString("calc_hoy", null)
+        calcHoyManual = hoySaved != null
+        val hoy = field("Tasa hoy", "calc_hoy", bcvNow?.let { BigDecimal.valueOf(it).stripTrailingZeros().toPlainString() } ?: "")
+        calcHoy = hoy
+        val manana = field("Tasa mañana", "calc_manana")
+        c.addView(row("Cupo objetivo (USD)", cupo, "Ya comprado hoy (USD)", comprado))
+        c.addView(row("Tasa hoy (Bs)", hoy, "Tasa mañana (Bs)", manana))
+        val conComision = CheckBox(this).apply {
+            text = "Incluir comisión del 0,5 %"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            isChecked = prefs.getBoolean("calc_comision", false)
+        }
+        c.addView(conComision, fullWidth())
+        val out = text("", 13f, Color.WHITE, false).apply { setPadding(0, dp(4), 0, dp(4)) }
+        c.addView(out)
+        var faltante = 0.0
+        val recalc = {
+            val cu = parseAmount(cupo.text.toString()) ?: 0.0
+            val co = parseAmount(comprado.text.toString()) ?: 0.0
+            faltante = maxOf(0.0, cu - co)
+            val th = parseAmount(hoy.text.toString())
+            val tm = parseAmount(manana.text.toString())
+            val sb = StringBuilder("Faltante: ${fmt.format(faltante)} USD")
+            if (tm != null && tm > 0) {
+                val efectiva = if (conComision.isChecked) tm * 1.005 else tm
+                val totalManana = faltante * efectiva
+                sb.append("\nTasa efectiva mañana: Bs. ${fmt.format(efectiva)}")
+                sb.append("\nTotal faltante mañana: Bs. ${fmt.format(totalManana)}")
+                if (th != null && th > 0) {
+                    val dif = totalManana - faltante * th
+                    sb.append("\nDiferencia vs hoy: ${if (dif >= 0) "+" else "−"}Bs. ${fmt.format(kotlin.math.abs(dif))}")
+                } else sb.append("\nDiferencia vs hoy: escribe la tasa de hoy.")
+            } else sb.append("\nEscribe la tasa de mañana para calcular.")
+            out.text = sb.toString()
+        }
+        calcRecalc = recalc
+        fun watch(f: EditText, key: String, onEdit: () -> Unit = {}) = f.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { }
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { }
+            override fun afterTextChanged(s: Editable?) {
+                if (calcSyncing) return
+                onEdit()
+                prefs.edit().putString(key, s?.toString().orEmpty().trim()).apply()
+                recalc()
+            }
+        })
+        watch(cupo, "calc_cupo"); watch(comprado, "calc_comprado"); watch(manana, "calc_manana")
+        watch(hoy, "calc_hoy") { calcHoyManual = true }
+        conComision.setOnCheckedChangeListener { _, checked ->
+            prefs.edit().putBoolean("calc_comision", checked).apply()
+            recalc()
+        }
+        c.addView(actionButton("⤴  Usar faltante", cyan) {
+            if (faltante > 0) amount.setText(BigDecimal.valueOf(faltante).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString())
+        }, fullWidth())
+        recalc()
+        return c
     }
     private val caracasZone = ZoneId.of("America/Caracas")
     private val rateHandler = Handler(Looper.getMainLooper())
@@ -192,6 +296,7 @@ class MainActivity : Activity() {
                     .putString("bcv_rate", manual.toString())
                     .putString("bot_rate", manual.toString())
                     .apply()
+                syncCalcHoy(s?.toString().orEmpty())
                 rateStatus.text = "✎ Tasa editada a mano: se usará para el cálculo y el bot."
                 rateStatus.setTextColor(Color.rgb(255, 190, 92))
                 if (::result.isInitialized && ::amount.isInitialized) calculateTotal()
@@ -257,6 +362,8 @@ class MainActivity : Activity() {
         }
         amountCard.addView(limitStatus)
         topCards.addView(amountCard, fullWidth())
+        topCards.addView(space(8))
+        topCards.addView(buildDiffCalculator(), fullWidth())
         topCards.addView(space(8))
         bdvSection.addView(topCards, fullWidth())
 
