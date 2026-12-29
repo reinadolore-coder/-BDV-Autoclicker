@@ -89,6 +89,67 @@ class MainActivity : Activity() {
         calcRecalc?.invoke()
     }
 
+    /** Tasa hoy = última tasa BCV vigente en un día hábil (lun–vie) hasta hoy; Tasa mañana =
+     *  tasa ya publicada para el próximo día hábil (el BCV suele publicarla en la tarde). */
+    private fun loadCalcRates(hoy: EditText, manana: EditText, st: TextView) {
+        st.text = "Consultando el BCV…"
+        st.setTextColor(muted)
+        Thread {
+            var hoyRate: Pair<Double, LocalDate>? = null
+            var mananaRate: Pair<Double, LocalDate>? = null
+            var error: String? = null
+            fun get(u: String): String {
+                val cn = (URL(u).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10000; readTimeout = 15000
+                    setRequestProperty("Cache-Control", "no-cache"); setRequestProperty("Accept", "application/json")
+                }
+                try {
+                    if (cn.responseCode != HttpURLConnection.HTTP_OK) throw IllegalStateException("HTTP ${cn.responseCode}")
+                    return cn.inputStream.bufferedReader().use { it.readText() }
+                } finally { cn.disconnect() }
+            }
+            fun habil(d: LocalDate) = d.dayOfWeek != java.time.DayOfWeek.SATURDAY && d.dayOfWeek != java.time.DayOfWeek.SUNDAY
+            try {
+                val today = LocalDate.now(caracasZone)
+                val pts = mutableMapOf<LocalDate, Double>()
+                val last = JSONObject(get(rateEndpoint))
+                parseRateDate(last.optString("effective_date", last.optString("date", "")))?.let { d ->
+                    last.optDouble("USD").takeIf { it.isFinite() && it > 0 }?.let { pts[d] = it }
+                }
+                try {
+                    val arr = org.json.JSONArray(get("https://bcv.today/api/v1/history.json"))
+                    for (k in maxOf(0, arr.length() - 40) until arr.length()) {
+                        val o = arr.getJSONObject(k)
+                        val d = parseRateDate(o.optString("effective_date", o.optString("date", ""))) ?: continue
+                        val v = o.optDouble("USD").takeIf { it.isFinite() && it > 0 } ?: continue
+                        pts.putIfAbsent(d, v)
+                    }
+                } catch (_: Exception) { }
+                val habiles = pts.filterKeys { habil(it) }.toSortedMap()
+                hoyRate = habiles.filterKeys { !it.isAfter(today) }.entries.lastOrNull()?.let { it.value to it.key }
+                mananaRate = habiles.filterKeys { it.isAfter(today) }.entries.firstOrNull()?.let { it.value to it.key }
+                if (hoyRate == null && mananaRate == null) error = "sin tasas en la respuesta"
+            } catch (e: Exception) { error = e.message ?: "sin conexión" }
+            runOnUiThread {
+                val df = DateTimeFormatter.ofPattern("dd/MM")
+                fun plainV(v: Double) = BigDecimal.valueOf(v).stripTrailingZeros().toPlainString()
+                if (error != null) {
+                    st.text = "No se pudo consultar el BCV ($error). Escribe las tasas a mano."
+                    st.setTextColor(Color.rgb(255, 190, 92))
+                    return@runOnUiThread
+                }
+                hoyRate?.let { hoy.setText(plainV(it.first)) }
+                mananaRate?.let { manana.setText(plainV(it.first)) }
+                val partes = mutableListOf<String>()
+                hoyRate?.let { partes.add("Hoy: ${fmt.format(it.first)} (valor ${it.second.format(df)})") }
+                partes.add(mananaRate?.let { "Mañana: ${fmt.format(it.first)} (valor ${it.second.format(df)})" }
+                    ?: "Mañana: el BCV aún no la publica (suele salir en la tarde); escríbela a mano")
+                st.text = "✓ " + partes.joinToString(" · ")
+                st.setTextColor(if (mananaRate != null) green else Color.rgb(255, 190, 92))
+            }
+        }.start()
+    }
+
     private fun buildDiffCalculator(): View {
         val prefs = getSharedPreferences("bdv_state", MODE_PRIVATE)
         val c = card()
@@ -125,6 +186,15 @@ class MainActivity : Activity() {
         val manana = field("Tasa mañana", "calc_manana")
         c.addView(row("Cupo objetivo (USD)", cupo, "Ya comprado hoy (USD)", comprado))
         c.addView(row("Tasa hoy (Bs)", hoy, "Tasa mañana (Bs)", manana))
+        // Link: carga Tasa hoy y Tasa mañana (días hábiles, lunes a viernes) desde el BCV.
+        val tasasStatus = text("", 12f, muted, false).apply { setPadding(0, dp(2), 0, dp(2)) }
+        val tasasLink = text("🔗 Cargar tasas del BCV (lunes a viernes)", 13f, cyan, true).apply {
+            paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+            setPadding(0, dp(8), 0, dp(2))
+            setOnClickListener { loadCalcRates(hoy, manana, tasasStatus) }
+        }
+        c.addView(tasasLink)
+        c.addView(tasasStatus)
         val conComision = CheckBox(this).apply {
             text = "Incluir comisión del 0,5 %"
             textSize = 13f
@@ -139,19 +209,12 @@ class MainActivity : Activity() {
             val cu = parseAmount(cupo.text.toString()) ?: 0.0
             val co = parseAmount(comprado.text.toString()) ?: 0.0
             faltante = maxOf(0.0, cu - co)
-            val th = parseAmount(hoy.text.toString())
             val tm = parseAmount(manana.text.toString())
             val sb = StringBuilder("Faltante: ${fmt.format(faltante)} USD")
             if (tm != null && tm > 0) {
                 val efectiva = if (conComision.isChecked) tm * 1.005 else tm
-                val totalManana = faltante * efectiva
-                sb.append("\nTasa efectiva mañana: Bs. ${fmt.format(efectiva)}")
-                sb.append("\nTotal faltante mañana: Bs. ${fmt.format(totalManana)}")
-                if (th != null && th > 0) {
-                    val dif = totalManana - faltante * th
-                    sb.append("\nDiferencia vs hoy: ${if (dif >= 0) "+" else "−"}Bs. ${fmt.format(kotlin.math.abs(dif))}")
-                } else sb.append("\nDiferencia vs hoy: escribe la tasa de hoy.")
-            } else sb.append("\nEscribe la tasa de mañana para calcular.")
+                sb.append("\nTotal faltante mañana: Bs. ${fmt.format(faltante * efectiva)}")
+            } else sb.append("\nEscribe o carga la tasa de mañana para calcular.")
             out.text = sb.toString()
         }
         calcRecalc = recalc
