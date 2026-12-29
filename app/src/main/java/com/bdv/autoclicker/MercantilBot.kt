@@ -162,6 +162,9 @@ class MercantilBot(
     private var candScreen = ""
     private var candSince = 0L
     private var p3CheckLogged = ""
+    /** 28-dic W: aviso «fuera de Chrome» ya escrito; toques a Dólares en este paso 1. */
+    private var awayLogged = false
+    private var p1DolTaps = 0
     /** 28-dic V: desplazamientos suaves del resumen (paso 3) para leer datos que faltan. */
     private var p3SoftScrolls = 0
     private var p3SoftAt = 0L
@@ -191,6 +194,7 @@ class MercantilBot(
         errorTotal = 0; navClicks = 0; pendingFieldRect = null; optRect = null; optSince = 0L
         candScreen = ""; candSince = 0L; p3RegresarAt = 0L; listScrolls = 0
         p3SoftScrolls = 0; p3SoftAt = 0L
+        awayLogged = false; p1DolTaps = 0
     }
 
     private fun stepNumber(sc: String): Int = when (sc) {
@@ -349,9 +353,12 @@ class MercantilBot(
     private fun browserRoot(): AccessibilityNodeInfo? {
         val active = svc.rootInActiveWindow
         if (active != null && isBrowser(active.packageName?.toString().orEmpty())) return active
+        // 28-dic W: buscar Chrome en todas las ventanas (no solo TYPE_APPLICATION): la captura
+        // de pantalla de MIUI, el teclado o el propio overlay podían tapar la ventana activa.
         return try {
             svc.windows.asSequence()
-                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
+                .sortedByDescending { if (it.type == AccessibilityWindowInfo.TYPE_APPLICATION) 1 else 0 }
                 .mapNotNull { it.root }
                 .firstOrNull { isBrowser(it.packageName?.toString().orEmpty()) }
         } catch (_: Exception) { null }
@@ -521,13 +528,18 @@ class MercantilBot(
     private fun step(p: SharedPreferences) {
         val root = browserRoot() ?: run {
             // Fuera de Chrome (com.miui.home u otra app): avisar una sola vez y conservar el paso.
-            if (awaySince == 0L) {
-                awaySince = System.currentTimeMillis()
+            // 28-dic W: solo se avisa si sigue fuera más de 1,5 s (una captura de pantalla no cuenta).
+            val nowA = System.currentTimeMillis()
+            if (awaySince == 0L) awaySince = nowA
+            if (nowA - awaySince > 1500L && !awayLogged) {
+                awayLogged = true
                 status(p, "Mercantil: estás fuera de Chrome; el bot espera sin tocar nada hasta que vuelvas a la página de Mercantil.")
             }
             return
         }
         if (awaySince != 0L) {
+            if (awayLogged) BotLog.add(p, "Mercantil: Chrome otra vez en pantalla; sigo.")
+            awayLogged = false
             awaySince = 0L
             returnGraceUntil = System.currentTimeMillis() + 800L
             lastActionAt = System.currentTimeMillis()
@@ -642,6 +654,7 @@ class MercantilBot(
             strayListSince = 0L
             listScrolls = 0
             amountAttempt = 0
+            p1DolTaps = 0
             amountSetAt = 0L
             amountVerified = false
             amountDirtyLogged = false
@@ -790,7 +803,9 @@ class MercantilBot(
             nodes.any { it.plain == title }
 
     private fun targetAmount(p: SharedPreferences): Double? {
-        val v = parseEs(p.getString(K_AMOUNT, "").orEmpty())?.takeIf { it > 0 } ?: return null
+        // 28-dic W: si la pestaña Mercantil no tiene monto, se usa el monto USD de la app principal (BDV).
+        val raw = p.getString(K_AMOUNT, "").orEmpty().ifBlank { p.getString("target_usd", "").orEmpty() }
+        val v = parseEs(raw)?.takeIf { it > 0 } ?: return null
         return if (p.getString(K_ACCOUNT, INTERVENCION_ACCOUNT) == CASH_ACCOUNT) minOf(v, CASH_MAX_USD) else v
     }
 
@@ -881,10 +896,12 @@ class MercantilBot(
             return
         }
         // 1. Tipo de moneda: Dólares
-        val usdLabel = nodes.any { it.plain.startsWith("monto a comprar (usd)") }
-        if (!usdLabel) {
-            val dol = nodes.firstOrNull { (it.plain.endsWith("dolares") || it.plain.contains("dolares")) && it.plain.length < 20 && onScreen(it.rect) }
-                ?: nodes.firstOrNull { it.plain.contains("dolares") && it.plain.length < 20 }
+        // 28-dic W: solo cuenta el rótulo «Monto a comprar (USD)» que se VE. Mercantil deja una
+        // copia oculta en el resumen y el bot creía que Dólares ya estaba elegido (no lo tocaba).
+        val usdLabel = nodes.any { it.plain.startsWith("monto a comprar (usd)") && it.node.isVisibleToUser && inViewX(it.rect) }
+        if (!usdLabel && p1DolTaps < 3) {
+            val dol = nodes.firstOrNull { it.plain.contains("dolares") && it.plain.length < 20 && onScreen(it.rect) && inViewX(it.rect) }
+                ?: nodes.firstOrNull { it.plain.contains("dolares") && it.plain.length < 20 && inViewX(it.rect) }
             if (dol == null) {
                 status(p, "Mercantil paso 1: no encuentro el botón Dólares todavía.")
                 p1Diag(p, nodes)
@@ -896,13 +913,14 @@ class MercantilBot(
                 // no siempre es el elemento que recibe el clic.
                 val r = dol.rect
                 if (onScreen(r)) tap(r.exactCenterX(), r.exactCenterY()) else click(dol.node)
-                status(p, "Mercantil paso 1: tocando Dólares.")
+                p1DolTaps++
+                status(p, "Mercantil paso 1: tocando Dólares ($p1DolTaps de 3).")
             }
             return
         }
         // 2. Monto
-        val field = all.filter { it.isEditable && it.isVisibleToUser }.let { eds ->
-            val label = nodes.firstOrNull { it.plain.startsWith("monto a comprar (usd)") }
+        val field = all.filter { n -> n.isEditable && n.isVisibleToUser && Rect().also { n.getBoundsInScreen(it) }.let { inViewX(it) } }.let { eds ->
+            val label = nodes.firstOrNull { it.plain.startsWith("monto a comprar") && it.node.isVisibleToUser && inViewX(it.rect) }
             if (label == null || eds.size <= 1) eds.firstOrNull()
             else eds.minByOrNull { val r = Rect(); it.getBoundsInScreen(r); kotlin.math.abs(r.top - label.rect.bottom) }
         } ?: run {
