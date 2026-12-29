@@ -165,6 +165,11 @@ class MercantilBot(
     /** 28-dic W: aviso «fuera de Chrome» ya escrito; toques a Dólares en este paso 1. */
     private var awayLogged = false
     private var p1DolTaps = 0
+    /** 28-dic X: lectura vacía de Chrome desde cuándo; monto correcto pero Continuar gris desde cuándo. */
+    private var emptySince = 0L
+    private var grayContSince = 0L
+    private var grayRepaste = 0
+    private var p3GrayLogged = false
     /** 28-dic V: desplazamientos suaves del resumen (paso 3) para leer datos que faltan. */
     private var p3SoftScrolls = 0
     private var p3SoftAt = 0L
@@ -195,6 +200,7 @@ class MercantilBot(
         candScreen = ""; candSince = 0L; p3RegresarAt = 0L; listScrolls = 0
         p3SoftScrolls = 0; p3SoftAt = 0L
         awayLogged = false; p1DolTaps = 0
+        emptySince = 0L; grayContSince = 0L; grayRepaste = 0; p3GrayLogged = false
     }
 
     private fun stepNumber(sc: String): Int = when (sc) {
@@ -276,8 +282,9 @@ class MercantilBot(
      */
     private fun pressAdvance(p: SharedPreferences, nodes: List<N>, step: Int, label: String, msg: String): Boolean {
         val now = System.currentTimeMillis()
-        if (advanceFrom == step && now - advanceAt < 3000L) {
-            val s = (3000L - (now - advanceAt)) / 1000 + 1
+        // 28-dic X: espera del cambio de paso 3 s → 1,5 s (el paso nuevo se detecta en ~200 ms).
+        if (advanceFrom == step && now - advanceAt < 1500L) {
+            val s = (1500L - (now - advanceAt)) / 1000 + 1
             status(p, "Mercantil paso $step: $label enviado; espero el paso ${step + 1} de 4 ($s s).")
             return true
         }
@@ -293,7 +300,7 @@ class MercantilBot(
         advanceFrom = step
         advanceAt = now
         advanceCount++
-        navCooldownUntil = now + 4000L
+        navCooldownUntil = now + 2500L
         status(p, "$msg (toque $advanceCount de 3)")
         return true
     }
@@ -315,7 +322,12 @@ class MercantilBot(
             return
         }
         val b = button(nodes, "Aceptar") ?: run {
-            status(p, "Mercantil paso $step: resumen listo; busco el botón Aceptar activo.")
+            // 28-dic X: Aceptar está en la página pero gris → el banco espera una validación
+            // (clave/token/huella) que hace la usuaria. Aviso inmediato; se toca en cuanto se active.
+            if (nodes.any { it.plain == "aceptar" }) {
+                if (!p3GrayLogged) { p3GrayLogged = true; BotLog.add(p, "Mercantil paso $step: Aceptar está gris. Si el banco pide validar, hazlo tú; toco Aceptar en cuanto se active.") }
+                status(p, "Mercantil paso $step: ⚠ LISTO — Aceptar gris; valida tú si el banco lo pide y lo toco al activarse.")
+            } else status(p, "Mercantil paso $step: resumen listo; busco el botón Aceptar.")
             return
         }
         if (!canAct("final:$step", 250L)) return
@@ -323,7 +335,7 @@ class MercantilBot(
         if (!click(b.node)) { bringIntoView(p, b, "Aceptar"); return }
         finalAt = now
         finalCount++
-        navCooldownUntil = now + 4000L
+        navCooldownUntil = now + 2500L
         BotLog.add(p, "$msg (toque $finalCount de 3)")
         status(p, "$msg (toque $finalCount de 3)")
     }
@@ -566,9 +578,14 @@ class MercantilBot(
         if (webActive == null) {
             // Selector de pestañas, barra de Chrome u otra pantalla: no se toca nada ni se
             // reinicia ningún contador; se sigue en cuanto vuelva la página de Mercantil.
-            status(p, "Mercantil: Chrome no muestra la página del banco ahora; espero sin tocar nada.")
+            // 28-dic X: si la URL sigue siendo mercantilbanco.com, es un parpadeo: sin aviso hasta 1,5 s.
+            val nowE = System.currentTimeMillis()
+            if (emptySince == 0L) emptySince = nowE
+            if (url == null || nowE - emptySince > 1500L)
+                status(p, "Mercantil: Chrome no muestra la página del banco ahora; espero sin tocar nada.")
             return
         }
+        emptySince = 0L
         if (nodes.size < 3) { nodes.clear(); all.clear(); collect(root, nodes, all, skip = webs.filter { it != webActive }) }
         val web = webActive ?: root
         run { val wr = Rect(); web.getBoundsInScreen(wr); safeTop = wr.top + dp(76) }
@@ -618,7 +635,9 @@ class MercantilBot(
                 has("tipo de moneda") || has("monto a comprar (usd)") -> "paso1"
             // 28-dic V: ya en el resumen y Aceptar sigue en la página: es el mismo paso
             // (lectura parcial tras desplazar), no una pantalla desconocida → nunca al menú.
-            lastFormStep >= 3 && button(formNodes(nodes), "Aceptar") != null -> if (lastFormStep == 4) "paso4" else "paso3"
+            // 28-dic X: también con Aceptar gris o solo Regresar (antes caía en «otro» y se quedaba
+            // en «sigo en el paso 3 (veo Aceptar/Regresar)» sin actuar ~25 s).
+            lastFormStep >= 3 && nodes.any { it.plain == "aceptar" || it.plain == "regresar" } -> if (lastFormStep == 4) "paso4" else "paso3"
             else -> "otro"
         }
         // 28-dic U: en el resumen (3 o 4 de 4) los rótulos «A mi cuenta/Origen/Motivo» también
@@ -828,7 +847,7 @@ class MercantilBot(
             status(p, "Mercantil: sigo en el paso $lastFormStep de 4 (veo Aceptar/Regresar); no abro el menú.")
             return
         }
-        if (lastFormStep >= 1 && now - lastFormSeenAt < 6000L) {
+        if (lastFormStep >= 1 && now - lastFormSeenAt < 2500L) {
             status(p, "Mercantil: el paso $lastFormStep de 4 dejó de leerse un momento; espero sin abrir el menú.")
             return
         }
@@ -979,9 +998,31 @@ class MercantilBot(
             status(p, "Mercantil: listo en paso 1 con ${formatEs(target)} USD. Disparo a las ${p.getString(K_HORA, "")} (faltan ${faltan / 60} min ${faltan % 60} s).")
             return
         }
+        if (button(nodes, "Continuar") != null) grayContSince = 0L
         if (!pressAdvance(p, nodes, 1, "Continuar", "Mercantil paso 1: ${formatEs(target)} USD → Continuar.")) {
-            if (button(nodes, "Continuar") == null)
+            if (button(nodes, "Continuar") == null) {
+                // 28-dic X: el monto se lee bien pero la web no lo «registró» (Continuar gris).
+                // Se reevalúa cada ciclo (120 ms); a los 600 ms se repega el monto (el pegado
+                // dispara el evento de la web). Máx. 2 repegados; sin volver al menú.
+                val nowG = System.currentTimeMillis()
+                if (grayContSince == 0L) grayContSince = nowG
+                if (nowG - grayContSince > 600L && grayRepaste < 2) {
+                    try {
+                        val cm = svc.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("monto", formatEs(target)))
+                        field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                        field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+                        })
+                        field.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                    } catch (_: Exception) { }
+                    grayRepaste++
+                    grayContSince = nowG
+                    BotLog.add(p, "Mercantil paso 1: Continuar gris con ${formatEs(target)}; repego el monto ($grayRepaste de 2).")
+                    return
+                }
                 status(p, "Mercantil paso 1: monto ${formatEs(target)} escrito, pero Continuar sigue gris.")
+            }
         }
     }
 
@@ -1289,33 +1330,18 @@ class MercantilBot(
             return
         }
         if (faltan.isNotEmpty()) {
-            // Aún no se leen todos los datos: esperar un momento a que cargue el resumen.
-            if (System.currentTimeMillis() - screenSince < 600L) {
-                status(p, "Mercantil paso 3: leyendo el resumen (${faltan.joinToString(", ")})…")
+            // 28-dic X: paso 3 por señal de cierre. Sin desplazar ni releer: tras 300 ms de
+            // carga, con Aceptar o Regresar en la página se pasa directo a Aceptar (o al aviso
+            // «listo, Aceptar gris»). Los 4 datos ya se verificaron en los pasos 1 y 2.
+            if (System.currentTimeMillis() - screenSince < 300L) {
+                status(p, "Mercantil paso 3: leyendo el resumen…")
                 return
             }
-            // 28-dic V: lectura parcial ≠ error. Hasta 2 desplazamientos suaves para leerlos;
-            // después se valida por «3 de 4» + Aceptar presente (los 4 datos ya se verificaron
-            // en los pasos 1 y 2). Nunca se rebota a Mercado de divisas por esto.
-            val nowS = System.currentTimeMillis()
-            if (p3SoftScrolls < 2) {
-                if (nowS - p3SoftAt < 400L) return
-                p3SoftAt = nowS
-                p3SoftScrolls++
-                val dm = svc.resources.displayMetrics
-                val x = dm.widthPixels * 0.5f
-                val path = Path().apply { moveTo(x, dm.heightPixels * 0.66f); lineTo(x, dm.heightPixels * 0.46f) }
-                svc.dispatchGesture(GestureDescription.Builder()
-                    .addStroke(GestureDescription.StrokeDescription(path, 0L, 220L)).build(), null, null)
-                status(p, "Mercantil paso 3: no leo ${faltan.joinToString(", ")}; desplazo suave el resumen ($p3SoftScrolls de 2).")
+            if (nodes.none { it.plain == "aceptar" || it.plain == "regresar" }) {
+                status(p, "Mercantil paso 3: espero que aparezca Aceptar (sin salir del paso).")
                 return
             }
-            if (nowS - p3SoftAt < 400L) return
-            if (button(nodes, "Aceptar") == null) {
-                status(p, "Mercantil paso 3: no leo ${faltan.joinToString(", ")} y aún no veo Aceptar; espero sin salir del paso.")
-                return
-            }
-            if (p3CheckLogged != "faltan") { p3CheckLogged = "faltan"; BotLog.add(p, "Mercantil paso 3: no pude leer ${faltan.joinToString(", ")} en el resumen; lo demás coincide. Paso 3 de 4 confirmado con Aceptar visible → sigo (sin volver a Mercado de divisas).") }
+            if (p3CheckLogged != "faltan") { p3CheckLogged = "faltan"; BotLog.add(p, "Mercantil paso 3: no pude leer ${faltan.joinToString(", ")} en el resumen; lo demás coincide. Paso 3 confirmado por Aceptar/Regresar → Aceptar directo.") }
         } else if (p3CheckLogged != "ok") {
             p3CheckLogged = "ok"
             BotLog.add(p, "Mercantil paso 3: resumen verificado (monto, ••••$account, origen y motivo correctos).")
