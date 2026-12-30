@@ -302,7 +302,7 @@ class BdvAccessibilityService : AccessibilityService() {
                     .putBoolean("automation_active", activate)
                     .putString(
                         "last_service_status",
-                        if (activate) "START pulsado (versión 29-dic AB, Divisas → Compra sin toques a ciegas). Comprobando la pantalla actual de Banco de Venezuela."
+                        if (activate) "START pulsado (versión 29-dic AC, Divisas ↔ Compra sin esperas de 2,5 s). Comprobando la pantalla actual de Banco de Venezuela."
                         else "Automatización pausada desde el botón flotante."
                     ).apply()
                 updateFloatingButton()
@@ -3071,17 +3071,18 @@ class BdvAccessibilityService : AccessibilityService() {
             plainText(it.text).startsWith("divisas") && !it.rect.isEmpty &&
                 it.rect.centerY() >= (display.y * 0.30f).toInt()
         }.distinctBy { it.rect.flattenToString() }
+        // 29-dic AC: el submenú se cierra tras Compra → Divisas otra vez de una vez (0,5 s, no 2,5 s).
         // 29-dic AB: solo el botón Divisas de la barra inferior (nunca un texto «Divisas»
         // en medio de la pantalla) y nunca justo después de tocar Compra o de un aviso:
         // BDV tarda en abrir el formulario y un toque ahí lo sacaba a otra pantalla.
         val divisas = divisasAll.filter { it.rect.centerY() >= (display.y * 0.80f).toInt() }
-        if (divisas.isNotEmpty() && (now - lastCompraGestureAt < 2500L || now - lastAvisoAt < 1500L)) {
-            hbWait(prefs, "BDV está abriendo Compra / cerrando el aviso; no toco Divisas todavía")
+        if (divisas.isNotEmpty() && (now - lastCompraGestureAt < 500L || now - lastAvisoAt < 250L)) {
+            hbWait(prefs, "BDV está abriendo Compra / cerrando el aviso")
             return
         }
         if (divisas.isNotEmpty()) {
             compraGreyLogged = false
-            if (now - lastDivisasGestureAt >= 1200L) {
+            if (now - lastDivisasGestureAt >= 500L) {
                 lastDivisasGestureAt = now
                 compraAttempts = 0
                 val d = divisas.maxByOrNull { it.rect.centerY() }!!
@@ -3100,7 +3101,7 @@ class BdvAccessibilityService : AccessibilityService() {
         // 29-dic AB: sin Divisas en la barra inferior. Nada de tocar la posición
         // recordada (eso abría Tarjetas / Abrir cuenta). Si BDV quedó en otra pantalla
         // (sin barra inferior) unos 2 s, se vuelve con Atrás (máx. 2 veces).
-        if (now - lastCompraGestureAt < 2500L || now - lastAvisoAt < 1500L) {
+        if (now - lastCompraGestureAt < 500L || now - lastAvisoAt < 250L) {
             hbWait(prefs, "BDV está cambiando de pantalla"); return
         }
         if (lastScreenName == "Sin reconocer" && !prefs.getBoolean("final_continue_sent", false)) {
