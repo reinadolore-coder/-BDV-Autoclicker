@@ -302,7 +302,7 @@ class BdvAccessibilityService : AccessibilityService() {
                     .putBoolean("automation_active", activate)
                     .putString(
                         "last_service_status",
-                        if (activate) "START pulsado (versión 29-dic AC, Divisas ↔ Compra sin esperas de 2,5 s). Comprobando la pantalla actual de Banco de Venezuela."
+                        if (activate) "START pulsado (versión 29-dic AD, Compra a 0,1 s de Divisas; 10 s tras Compra). Comprobando la pantalla actual de Banco de Venezuela."
                         else "Automatización pausada desde el botón flotante."
                     ).apply()
                 updateFloatingButton()
@@ -3071,13 +3071,14 @@ class BdvAccessibilityService : AccessibilityService() {
             plainText(it.text).startsWith("divisas") && !it.rect.isEmpty &&
                 it.rect.centerY() >= (display.y * 0.30f).toInt()
         }.distinctBy { it.rect.flattenToString() }
-        // 29-dic AC: el submenú se cierra tras Compra → Divisas otra vez de una vez (0,5 s, no 2,5 s).
+        // 29-dic AD: tras tocar Compra, 10 s sin tocar Divisas (BDV tarda eso en volver a habilitar
+        // Compra). Al abrir Divisas, Compra se toca a los 0,1 s (revisión rápida, sin esperar el latido).
         // 29-dic AB: solo el botón Divisas de la barra inferior (nunca un texto «Divisas»
         // en medio de la pantalla) y nunca justo después de tocar Compra o de un aviso:
         // BDV tarda en abrir el formulario y un toque ahí lo sacaba a otra pantalla.
         val divisas = divisasAll.filter { it.rect.centerY() >= (display.y * 0.80f).toInt() }
-        if (divisas.isNotEmpty() && (now - lastCompraGestureAt < 500L || now - lastAvisoAt < 250L)) {
-            hbWait(prefs, "BDV está abriendo Compra / cerrando el aviso")
+        if (divisas.isNotEmpty() && (now - lastCompraGestureAt < 10000L || now - lastAvisoAt < 250L)) {
+            hbWait(prefs, "Compra tocada: espero 10 s a que BDV la vuelva a habilitar antes de abrir Divisas")
             return
         }
         if (divisas.isNotEmpty()) {
@@ -3095,13 +3096,21 @@ class BdvAccessibilityService : AccessibilityService() {
                     rememberedDivisas = android.graphics.PointF(r.exactCenterX(), r.exactCenterY())
                 }
                 logStatus(prefs, "Autoclic ciclo $heartbeatCycles: abriendo Divisas desde Inicio (${how.ifEmpty { "Android rechazó el toque" }}).")
+                // 29-dic AD: revisar a los 0,1 / 0,2 / 0,3 s para tocar Compra apenas se despliegue el submenú.
+                for (d in longArrayOf(100L, 200L, 300L)) {
+                    mainHandler.postDelayed({
+                        if (prefs.getBoolean("automation_active", false)) {
+                            try { heartbeatStep(prefs) } catch (_: Exception) { }
+                        }
+                    }, d)
+                }
             }
             return
         }
         // 29-dic AB: sin Divisas en la barra inferior. Nada de tocar la posición
         // recordada (eso abría Tarjetas / Abrir cuenta). Si BDV quedó en otra pantalla
         // (sin barra inferior) unos 2 s, se vuelve con Atrás (máx. 2 veces).
-        if (now - lastCompraGestureAt < 500L || now - lastAvisoAt < 250L) {
+        if (now - lastCompraGestureAt < 10000L || now - lastAvisoAt < 250L) {
             hbWait(prefs, "BDV está cambiando de pantalla"); return
         }
         if (lastScreenName == "Sin reconocer" && !prefs.getBoolean("final_continue_sent", false)) {
