@@ -63,7 +63,7 @@ class BdvAccessibilityService : AccessibilityService() {
 
     /** Paquetes del diálogo de huella en distintos fabricantes (MIUI, Samsung, etc.). */
     private fun isBiometricPackage(pkg: String): Boolean =
-        listOf("systemui", "biometric", "fingerprint", "securitycenter", "faceunlock")
+        listOf("systemui", "biometric", "fingerprint", "securitycenter", "securitycore", "faceunlock")
             .any { pkg.contains(it, ignoreCase = true) }
     private var continueSig = ""
     private var continueTaps = 0
@@ -142,6 +142,11 @@ class BdvAccessibilityService : AccessibilityService() {
     private var rememberedCompra: android.graphics.PointF? = null
     private var hbOcrMissLoggedCycle = -1
     private var continueGreyTries = 0
+    /** 29-dic AA: espera sin apagar START (Continuar no avanza / aviso de BDV). */
+    private var holdSig = ""
+    private var holdUntil = 0L
+    private var holdRounds = 0
+    private var laterNoticeLogged = false
     private var heartbeatActive = false
     private var lastBdvPackage = ""
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -293,7 +298,7 @@ class BdvAccessibilityService : AccessibilityService() {
                     .putBoolean("automation_active", activate)
                     .putString(
                         "last_service_status",
-                        if (activate) "START pulsado (versión 28-dic V, LOG compacto y movible). Comprobando la pantalla actual de Banco de Venezuela."
+                        if (activate) "START pulsado (versión 29-dic AA, huella/securitycore sin apagar START). Comprobando la pantalla actual de Banco de Venezuela."
                         else "Automatización pausada desde el botón flotante."
                     ).apply()
                 updateFloatingButton()
@@ -1993,6 +1998,46 @@ class BdvAccessibilityService : AccessibilityService() {
             lastFormActionAt = now
         }
 
+        // 29-dic AA: espera sin apagar START. Se libera sola cuando BDV cambia de
+        // pantalla; mientras tanto no se toca nada (sin bucle de toques).
+        if (holdSig.isNotEmpty()) {
+            if (sig != holdSig) {
+                BotLog.add(prefs, "BDV cambió la pantalla; sigo el flujo (Continuar → huella → destino/actividad).")
+                holdSig = ""; holdUntil = 0L; holdRounds = 0
+                continueTaps = 0; greyTries = 0; continueSig = ""
+            } else if (now < holdUntil || holdRounds >= 3) {
+                hbWait(prefs, if (holdRounds >= 3) "BDV no avanza; START sigue activo, espero a que cambie la pantalla (toca Continuar a mano si hace falta)" else "espera corta antes de reintentar Continuar")
+                lastFormActionAt = now
+                return
+            } else {
+                holdSig = ""; continueTaps = 0; greyTries = 0; continueSig = ""
+            }
+        }
+        fun hold(reason: String) {
+            holdRounds++
+            holdSig = sig
+            holdUntil = now + 2500L
+            BotLog.add(prefs, "⏸ $reason START sigue activo; ${if (holdRounds >= 3) "espero a que BDV cambie la pantalla." else "reintento en 2,5 s (ronda $holdRounds de 3)."}")
+            lastFormActionAt = now
+        }
+        val laterNotice = (joined.contains("operaciones cambiarias") &&
+            (joined.contains("mas tarde") || joined.contains("intenta luego") || joined.contains("intente luego"))) ||
+            joined.contains("disponibles mas tarde")
+        if (laterNotice) {
+            if (!laterNoticeLogged) {
+                laterNoticeLogged = true
+                BotLog.add(prefs, "⚠ Aviso de BDV: «operaciones cambiarias más tarde». No es el monto; cierro el aviso y sigo con Continuar.")
+            }
+            prefs.edit().putString("last_service_status", "Aviso de BDV: operaciones cambiarias más tarde. Cierro el aviso y sigo.").apply()
+            ls.filter { it.plain in listOf("aceptar", "ok", "entendido", "cerrar") && !it.rect.isEmpty }
+                .lastOrNull()?.let { smartClick(it.node, it.rect, 2) }
+            continueTaps = 0; greyTries = 0; continueSig = ""
+            holdSig = ""; holdUntil = 0L
+            lastFormActionAt = now + 600L
+            return
+        }
+        laterNoticeLogged = false
+
         if (formBlockReason.isNotEmpty()) {
             // Solo una pantalla distinta del formulario (p. ej. Pantalla 3 → Pantalla 4) libera el paso.
             if (!(lastScreenName.startsWith("Pantalla") && lastScreenName != formBlockScreen)) {
@@ -2094,7 +2139,7 @@ class BdvAccessibilityService : AccessibilityService() {
             if (now - lastContinueTapAt < 1200L) { lastFormActionAt = now; return true }
             if (sig == continueSig) continueTaps++ else { continueSig = sig; continueTaps = 1 }
             if (continueTaps > 3) {
-                block("$where: toqué Continuar 3 veces y BDV no cambió de ventana. $detail")
+                hold("$where: toqué Continuar 3 veces y BDV aún no cambia de ventana (puede estar esperando huella o un aviso).")
                 return true
             }
             lastContinueTapAt = now
@@ -2462,7 +2507,10 @@ class BdvAccessibilityService : AccessibilityService() {
         if (!nodeEnabled(c.node)) {
             greyTries++
             if (greyTries > 3) {
-                block("Continuar sigue gris tras 3 intentos con el monto $targetTxt USD. $accountsDetail Campo a revisar: Monto (o una cuenta sin validar).")
+                // 29-dic AA: el monto ya está verificado en la casilla; no se culpa al
+                // monto ni se apaga START. Se prueba Continuar y se espera a BDV.
+                val how = smartClick(c.node, c.rect, 2)
+                hold("Continuar sigue gris tras 3 ✓ con $targetTxt USD ya verificado (no es el monto). Toqué Continuar igual (${how.ifEmpty { "sin respuesta" }}).")
                 return
             }
             val fr = android.graphics.Rect()
@@ -2714,10 +2762,13 @@ class BdvAccessibilityService : AccessibilityService() {
 
         // Diálogo biométrico de Android (com.android.systemui): no tocar nada
         // mientras esté visible; la persona pone la huella.
-        if (biometricOnScreen()) {
+        val activeSecPkg = try { rootInActiveWindow?.packageName?.toString().orEmpty() } catch (_: Exception) { "" }
+        val securityFront = listOf("securitycore", "securitycenter", "biometric", "fingerprint")
+            .any { activeSecPkg.contains(it, ignoreCase = true) }
+        if (biometricOnScreen() || securityFront) {
             if (!biometricVisible) {
                 biometricVisible = true
-                BotLog.add(prefs, "🔒 Diálogo de huella visible: dejo de tocar Continuar/Monto y espero tu huella.")
+                BotLog.add(prefs, "🔒 Huella / seguridad de MIUI (${activeSecPkg.ifBlank { "diálogo" }}): espero tu huella. START sigue activo.")
             }
             hbWait(prefs, "huella en pantalla")
             return
@@ -2727,6 +2778,7 @@ class BdvAccessibilityService : AccessibilityService() {
             continueTaps = 0
             greyTries = 0
             continueSig = ""
+            holdSig = ""; holdUntil = 0L; holdRounds = 0
             lastFormActionAt = System.currentTimeMillis() + 300L
             BotLog.add(prefs, "Huella resuelta; el bot continúa.")
         }
