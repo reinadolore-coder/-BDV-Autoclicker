@@ -147,6 +147,10 @@ class BdvAccessibilityService : AccessibilityService() {
     private var holdUntil = 0L
     private var holdRounds = 0
     private var laterNoticeLogged = false
+    /** 29-dic AB: navegación Divisas → Compra sin toques a ciegas. */
+    private var lastAvisoAt = 0L
+    private var unknownSince = 0L
+    private var navBackPresses = 0
     private var heartbeatActive = false
     private var lastBdvPackage = ""
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -298,7 +302,7 @@ class BdvAccessibilityService : AccessibilityService() {
                     .putBoolean("automation_active", activate)
                     .putString(
                         "last_service_status",
-                        if (activate) "START pulsado (versión 29-dic AA, huella/securitycore sin apagar START). Comprobando la pantalla actual de Banco de Venezuela."
+                        if (activate) "START pulsado (versión 29-dic AB, Divisas → Compra sin toques a ciegas). Comprobando la pantalla actual de Banco de Venezuela."
                         else "Automatización pausada desde el botón flotante."
                     ).apply()
                 updateFloatingButton()
@@ -2854,6 +2858,9 @@ class BdvAccessibilityService : AccessibilityService() {
             val leftForm = lastScreenName.startsWith("Pantalla") &&
                 (screenName.startsWith("Submenú") || screenName.startsWith("Inicio"))
             lastScreenName = screenName
+            if (screenName.startsWith("Aviso")) lastAvisoAt = System.currentTimeMillis()
+            if (screenName != "Sin reconocer") unknownSince = 0L
+            if (screenName.startsWith("Inicio") || screenName.startsWith("Submenú") || screenName.startsWith("Pantalla")) navBackPresses = 0
             BotLog.add(prefs, "📱 $screenName")
             if (leftForm && !prefs.getBoolean("final_continue_sent", false)) {
                 resetFormState()
@@ -3027,7 +3034,7 @@ class BdvAccessibilityService : AccessibilityService() {
                     if (now - lastCompraGestureAt >= 400L) {
                         lastCompraGestureAt = now
                         compraAttempts++
-                        val how = smartClick(c.node, c.rect, compraAttempts)
+                        val how = smartClick(c.node, c.rect, 1)
                         if (how.isNotEmpty()) {
                             hbTapped()
                             rememberedCompra = android.graphics.PointF(c.rect.exactCenterX(), c.rect.exactCenterY())
@@ -3064,16 +3071,24 @@ class BdvAccessibilityService : AccessibilityService() {
             plainText(it.text).startsWith("divisas") && !it.rect.isEmpty &&
                 it.rect.centerY() >= (display.y * 0.30f).toInt()
         }.distinctBy { it.rect.flattenToString() }
-        val divisas = divisasAll.filter { it.rect.centerY() >= (display.y * 0.80f).toInt() }.ifEmpty { divisasAll }
+        // 29-dic AB: solo el botón Divisas de la barra inferior (nunca un texto «Divisas»
+        // en medio de la pantalla) y nunca justo después de tocar Compra o de un aviso:
+        // BDV tarda en abrir el formulario y un toque ahí lo sacaba a otra pantalla.
+        val divisas = divisasAll.filter { it.rect.centerY() >= (display.y * 0.80f).toInt() }
+        if (divisas.isNotEmpty() && (now - lastCompraGestureAt < 2500L || now - lastAvisoAt < 1500L)) {
+            hbWait(prefs, "BDV está abriendo Compra / cerrando el aviso; no toco Divisas todavía")
+            return
+        }
         if (divisas.isNotEmpty()) {
             compraGreyLogged = false
-            if (now - lastDivisasGestureAt >= 800L && now - lastCompraGestureAt >= 400L) {
+            if (now - lastDivisasGestureAt >= 1200L) {
                 lastDivisasGestureAt = now
                 compraAttempts = 0
                 val d = divisas.maxByOrNull { it.rect.centerY() }!!
                 val r = d.rect
                 heartbeatCycles++
-                val how = smartClick(d.node, r, heartbeatCycles)
+                // Clic real de accesibilidad primero; coordenadas solo dentro del propio botón.
+                val how = smartClick(d.node, r, 1)
                 if (how.isNotEmpty()) {
                     hbTapped()
                     rememberedDivisas = android.graphics.PointF(r.exactCenterX(), r.exactCenterY())
@@ -3082,9 +3097,29 @@ class BdvAccessibilityService : AccessibilityService() {
             }
             return
         }
-        // Android no expuso Divisas/Compra: leer la pantalla con OCR y tocar.
+        // 29-dic AB: sin Divisas en la barra inferior. Nada de tocar la posición
+        // recordada (eso abría Tarjetas / Abrir cuenta). Si BDV quedó en otra pantalla
+        // (sin barra inferior) unos 2 s, se vuelve con Atrás (máx. 2 veces).
+        if (now - lastCompraGestureAt < 2500L || now - lastAvisoAt < 1500L) {
+            hbWait(prefs, "BDV está cambiando de pantalla"); return
+        }
+        if (lastScreenName == "Sin reconocer" && !prefs.getBoolean("final_continue_sent", false)) {
+            if (unknownSince == 0L) unknownSince = now
+            if (now - unknownSince >= 2000L && navBackPresses < 2 && now - lastDivisasGestureAt >= 1500L) {
+                navBackPresses++
+                lastDivisasGestureAt = now
+                unknownSince = now
+                performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+                BotLog.add(prefs, "BDV quedó en otra pantalla (no es Inicio ni Divisas): toco Atrás para volver (vez $navBackPresses de 2).")
+                return
+            }
+            if (navBackPresses >= 2) {
+                hbWait(prefs, "BDV sigue fuera de Inicio; vuelve a Inicio a mano y sigo con Divisas → Compra")
+                return
+            }
+        }
         hbWait(prefs, "no encuentro Divisas ni Compra en pantalla (probando OCR)")
-        if (!tapRemembered(prefs, compra = false)) heartbeatOcr(expected, prefs)
+        heartbeatOcr(expected, prefs)
     }
 
     /**
