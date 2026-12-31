@@ -302,7 +302,7 @@ class BdvAccessibilityService : AccessibilityService() {
                     .putBoolean("automation_active", activate)
                     .putString(
                         "last_service_status",
-                        if (activate) "START pulsado (versión 29-dic AD, Compra a 0,1 s de Divisas; 10 s tras Compra). Comprobando la pantalla actual de Banco de Venezuela."
+                        if (activate) "START pulsado (versión 29-dic AE, Divisas a los 10,0 s exactos; monto sin reescribir tras Continuar). Comprobando la pantalla actual de Banco de Venezuela."
                         else "Automatización pausada desde el botón flotante."
                     ).apply()
                 updateFloatingButton()
@@ -2454,11 +2454,20 @@ class BdvAccessibilityService : AccessibilityService() {
             plainText(rawCur).contains("maximo")) null
         else Regex("""[0-9][0-9.,]*""").find(rawCur)?.value?.let { parseBdvNumber(it) }?.takeIf { it > 0.0001 }
 
+        // 29-dic AE: el monto ya se verificó y se tocó Continuar: si la casilla se lee vacía
+        // es porque BDV está procesando / abriendo la huella. No reescribir ni detener.
+        if (current == null && amountLoggedKey == targetTxt && now - lastContinueTapAt < 5000L) {
+            hbWait(prefs, "BDV procesa Continuar (monto $targetTxt USD ya puesto); no reescribo")
+            lastFormActionAt = now
+            return
+        }
         if (current == null || kotlin.math.abs(current - target) > 0.001) {
             // Dar a BDV ~0,7 s para aplicar su máscara antes de releer.
             if (amountWrites > 0 && now - lastAmountWriteAt < 700L) { lastFormActionAt = now; return }
             if (amountWrites >= 4) {
-                block("Monto: escribí $targetTxt USD 4 veces y la casilla muestra «${rawCur.ifBlank { "vacío" }}». Campo que falla: Monto.")
+                // 29-dic AE: no apagar START por el monto; esperar y volver a intentar.
+                amountWrites = 0
+                hold("Monto: escribí $targetTxt USD 4 veces y la casilla muestra «${rawCur.ifBlank { "vacío" }}».")
                 return
             }
             // Aprender el formato de la casilla con lo que quedó escrito:
@@ -3039,6 +3048,13 @@ class BdvAccessibilityService : AccessibilityService() {
                             hbTapped()
                             rememberedCompra = android.graphics.PointF(c.rect.exactCenterX(), c.rect.exactCenterY())
                         }
+                        // 29-dic AE: a los 10,0 s exactos revisar y abrir Divisas (sin esperar el latido).
+                        val compraAt = now
+                        mainHandler.postDelayed({
+                            if (prefs.getBoolean("automation_active", false) && lastCompraGestureAt == compraAt) {
+                                try { heartbeatStep(prefs) } catch (_: Exception) { }
+                            }
+                        }, 10_020L)
                         logStatus(prefs, "Ciclo $heartbeatCycles: Compra habilitada → ${how.ifEmpty { "Android rechazó el toque" }}.")
                     }
                 } else {
