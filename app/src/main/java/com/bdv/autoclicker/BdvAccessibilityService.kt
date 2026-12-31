@@ -302,7 +302,7 @@ class BdvAccessibilityService : AccessibilityService() {
                     .putBoolean("automation_active", activate)
                     .putString(
                         "last_service_status",
-                        if (activate) "START pulsado (versión 29-dic AE, Divisas a los 10,0 s exactos; monto sin reescribir tras Continuar). Comprobando la pantalla actual de Banco de Venezuela."
+                        if (activate) "START pulsado (versión 29-dic AF, el saldo leído ya no detiene el bot). Comprobando la pantalla actual de Banco de Venezuela."
                         else "Automatización pausada desde el botón flotante."
                     ).apply()
                 updateFloatingButton()
@@ -2746,19 +2746,24 @@ class BdvAccessibilityService : AccessibilityService() {
             if (prefs.contains("funds_block")) prefs.edit().remove("funds_block").apply()
             return false
         }
+        // 29-dic AF: el saldo leído puede ser de otra cuenta o una lectura OCR parcial
+        // (ej. Bs. 28,00 con saldo real suficiente). Ya NO se apaga START ni se deja
+        // de tocar Compra: solo se anota un aviso una vez. El banco decide si alcanza.
         val msg = String.format(
             Locale("es", "VE"),
-            "⛔ Saldo no disponible: %s USD necesitan Bs. %,.2f%s y tienes Bs. %,.2f. Bot detenido; no toco Compra.",
+            "ℹ Aviso (no detiene): leí Bs. %,.2f y %s USD necesitan Bs. %,.2f%s. Sigo; BDV decide si alcanza.",
+            balance,
             if (requested % 1.0 == 0.0) requested.toLong().toString() else String.format(Locale("es", "VE"), "%.2f", requested),
-            required, if (fee) " (con 0,5 %)" else "", balance
+            required, if (fee) " (con 0,5 %)" else ""
         )
-        prefs.edit().putString("funds_block", msg)
-            .putBoolean("automation_active", false)
-            .putString("last_service_status", msg).apply()
-        updateFloatingButton()
-        Toast.makeText(this, "Saldo no disponible para ${prefs.getString("target_usd", "")} USD. Baja el monto y pulsa START.", Toast.LENGTH_LONG).show()
-        return true
+        if (prefs.contains("funds_block")) prefs.edit().remove("funds_block").apply()
+        if (lastFundsNotice != msg) {
+            lastFundsNotice = msg
+            BotLog.add(prefs, msg)
+        }
+        return false
     }
+    private var lastFundsNotice: String = ""
 
     private fun heartbeatStep(prefs: android.content.SharedPreferences) {
         val power = getSystemService(POWER_SERVICE) as PowerManager
