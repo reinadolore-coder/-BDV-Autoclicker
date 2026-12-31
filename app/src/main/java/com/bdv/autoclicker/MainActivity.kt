@@ -296,10 +296,10 @@ q1p8oZFA+OBcz3FYWpDIe5j0NWKlw9hXsTyPY/HeZUV59akskSOSRSmDfe8wJDPX
             text = "Incluir comisión del 0,5 %"
             textSize = 13f
             setTextColor(Color.WHITE)
-            isChecked = prefs.getBoolean("calc_comision", false)
+            isChecked = prefs.getBoolean("calc_comision_v2", true)
         }
         c.addView(conComision, fullWidth())
-        val out = text("", 13f, Color.WHITE, false).apply { setPadding(0, dp(4), 0, dp(4)) }
+        val out = text("", 14f, Color.WHITE, false).apply { setPadding(0, dp(4), 0, dp(4)) }
         c.addView(out)
         var faltante = 0.0
         val recalc = {
@@ -308,18 +308,30 @@ q1p8oZFA+OBcz3FYWpDIe5j0NWKlw9hXsTyPY/HeZUV59akskSOSRSmDfe8wJDPX
             faltante = maxOf(0.0, cu - co)
             val th = parseAmount(hoy.text.toString())
             val tm = parseAmount(manana.text.toString())
-            val sb = StringBuilder("Faltante: ${fmt.format(faltante)} USD")
-            if (tm != null && tm > 0) {
-                val efectiva = if (conComision.isChecked) tm * 1.005 else tm
-                val total = faltante * efectiva
-                sb.append("\nTasa efectiva mañana: Bs. ${fmt.format(efectiva)}${if (conComision.isChecked) " (con 0,5 %)" else ""}")
-                sb.append("\nTotal faltante mañana: Bs. ${fmt.format(total)}")
+            // 29-dic AF: resultado simple. Ej.: cupo 500, comprado 250 →
+            // "Para mañana debes tener: Bs. X" = faltante × tasa mañana + 0,5 %.
+            val sb = StringBuilder("Te faltan ${fmt.format(faltante)} USD por comprar.")
+            if (faltante <= 0.0) {
+                sb.append("\nYa completaste el cupo: no necesitas más bolívares.")
+            } else if (tm != null && tm > 0) {
+                val base = faltante * tm
+                val com = if (conComision.isChecked) base * 0.005 else 0.0
+                val total = base + com
+                sb.append("\n\n💰 PARA MAÑANA DEBES TENER: Bs. ${fmt.format(total)}")
+                sb.append("\n\nCómo se calcula:")
                 if (th != null && th > 0) {
-                    val dif = total - faltante * th
-                    sb.append("\nDiferencia vs hoy: ${if (dif >= 0) "+" else "−"}Bs. ${fmt.format(kotlin.math.abs(dif))}")
-                    sb.append("\n${if (dif >= 0) "Pagarías esto de más" else "Pagarías esto de menos"} si compras el faltante mañana en vez de hoy.")
-                } else sb.append("\nEscribe o carga la tasa de hoy para ver la diferencia.")
-            } else sb.append("\nEscribe o carga la tasa de mañana para calcular.")
+                    val aHoy = faltante * th
+                    val subida = base - aHoy
+                    sb.append("\n• ${fmt.format(faltante)} USD a la tasa de hoy (${fmt.format(th)}): Bs. ${fmt.format(aHoy)}")
+                    sb.append(if (subida >= 0) "\n• + Subida del dólar (${fmt.format(th)} → ${fmt.format(tm)}): Bs. ${fmt.format(subida)}"
+                              else "\n• − Bajada del dólar (${fmt.format(th)} → ${fmt.format(tm)}): Bs. ${fmt.format(-subida)}")
+                } else {
+                    sb.append("\n• ${fmt.format(faltante)} USD × tasa mañana ${fmt.format(tm)}: Bs. ${fmt.format(base)}")
+                }
+                if (conComision.isChecked) sb.append("\n• + Comisión 0,5 %: Bs. ${fmt.format(com)}")
+                else sb.append("\n• Sin comisión (marca la casilla para sumar el 0,5 %)")
+                sb.append("\n= Total: Bs. ${fmt.format(total)}")
+            } else sb.append("\nEscribe o carga la tasa de mañana para calcular cuántos Bs necesitas.")
             out.text = sb.toString()
         }
         calcRecalc = recalc
@@ -345,7 +357,7 @@ q1p8oZFA+OBcz3FYWpDIe5j0NWKlw9hXsTyPY/HeZUV59akskSOSRSmDfe8wJDPX
             prefs.edit().putBoolean("calc_manana_manual", calcMananaManual).apply()
         }
         conComision.setOnCheckedChangeListener { _, checked ->
-            prefs.edit().putBoolean("calc_comision", checked).apply()
+            prefs.edit().putBoolean("calc_comision_v2", checked).apply()
             recalc()
         }
         c.addView(actionButton("⤴  Usar faltante", cyan) {
